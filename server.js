@@ -15,6 +15,7 @@ import { registerNursingRoutes } from './nursing-routes.js';
 import { registerLaboratoryRoutes } from './laboratory-routes.js';
 import { registerPharmacyRoutes } from './pharmacy-routes.js';
 import { registerBillingRoutes } from './billing-routes.js';
+import { registerConsultationFees } from './consultation-fees.js';
 import { registerReportRoutes } from './report-routes.js';
 import { patientSearch } from './patients.js';
 import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views.js';
@@ -209,6 +210,7 @@ registerNursingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf
 registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerPharmacyRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
+registerConsultationFees(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerReportRoutes(app, { getDatabase, signedIn, requirePermission, field, validDate, today });
 registerAuditRoutes(app, { getDatabase, signedIn, requirePermission });
 

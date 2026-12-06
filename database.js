@@ -15,6 +15,7 @@ export async function connectDatabase() {
     const departments = database.collection('departments');
     const sessions = database.collection('sessions');
     const patients = database.collection('patients');
+    const consultationFees = database.collection('consultation_fees');
     const billingServices = database.collection('billing_services');
     const invoices = database.collection('invoices');
     const payments = database.collection('payments');
@@ -35,6 +36,7 @@ export async function connectDatabase() {
       labTests.createIndex({ code: 1 }, { unique: true }),
       labTests.createIndex({ nameKey: 1 }, { unique: true }),
       appointments.createIndex({ 'visit.labOrders.status': 1 }, { sparse: true }),
+      consultationFees.createIndex({ departmentId: 1, nameKey: 1 }, { unique: true }),
       billingServices.createIndex({ code: 1 }, { unique: true }),
       invoices.createIndex({ visitId: 1, createdAt: -1 }),
       invoices.createIndex({ status: 1, createdAt: -1, _id: -1 }),
@@ -63,7 +65,7 @@ export async function connectDatabase() {
       appointments.createIndex({ 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
       appointments.createIndex({ doctorId: 1, 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
     ]);
-    return { client, staff, departments, sessions, patients, appointments, labTests, medicines, medicineBatches, stockMovements, billingServices, invoices, payments, auditLogs, signInLimits };
+    return { client, staff, departments, sessions, patients, appointments, labTests, medicines, medicineBatches, stockMovements, consultationFees, billingServices, invoices, payments, auditLogs, signInLimits };
   } catch (error) {
     await client.close();
     throw error;

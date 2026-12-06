@@ -554,6 +554,32 @@ test('hospital workflows enforce role-based access through reporting and exports
     const newOrders = (await appointments.findOne({ _id: bookedToday })).visit.labOrders;
     assert.equal(newOrders.length, 2);
     assert.equal(newOrders.reduce((sum, item) => sum + item.priceMinor, 0), 375000);
+    await staff.updateOne({ _id: doctorId }, { $set: { departmentId: new ObjectId(departmentId) } });
+    const dateFields = { name: 'General Consultation', departmentId, price: '1200.25', effectiveOn: today };
+    assert.equal((await cashier.request('/consultation-fees')).status, 403);
+    assert.equal((await admin.request('/consultation-fees', dateFields)).location, '/consultation-fees?notice=saved');
+    assert.equal((await admin.request('/consultation-fees', dateFields)).status, 409);
+    const { consultationFees } = await getDatabase();
+    const feeId = (await consultationFees.findOne({ name: 'General Consultation' }))._id.toString();
+    assert.match((await legacyDoctor.request(newConsultation)).body, /General Consultation.*TZS 1200\.25/);
+    assert.equal((await legacyDoctor.request(newConsultation, { ...notes, action: 'save', revision: '0' })).status, 400);
+    assert.equal((await legacyDoctor.request(newConsultation, { ...notes, action: 'save', revision: '0', feeId })).status, 303);
+    assert.equal((await admin.request('/consultation-fees/' + feeId, {
+      ...dateFields, price: '1500.00', revision: '0', active: 'yes',
+    })).status, 303);
+    const feeVisit = '/billing/visits/' + bookedToday;
+    const feeCharges = await cashier.request(feeVisit);
+    assert.match(feeCharges.body, /Automatically included:.*General Consultation.*1200\.25/);
+    assert.doesNotMatch(feeCharges.body, /Sample Consultation Fee/);
+    const feeInvoiceId = feeCharges.body.match(/name="invoiceId" value="([a-f\d]{24})"/)[1];
+    const feeInputs = { invoiceId: feeInvoiceId };
+    const issuedFee = await cashier.request(feeVisit, feeInputs);
+    assert.equal(issuedFee.location, '/billing/invoices/' + feeInvoiceId + '?notice=issued');
+    assert.equal((await cashier.request(feeVisit, feeInputs)).location, issuedFee.location);
+    const recordedFee = await invoices.findOne({ _id: new ObjectId(feeInvoiceId) });
+    assert.equal(recordedFee.totalMinor, 120025);
+    assert.deepEqual(recordedFee.chargeKeys, ['consultation:' + bookedToday]);
+    assert.doesNotMatch((await cashier.request(feeVisit)).body, /Automatically included:/);
     assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.labOrders[0].priceMinor, 250075);
 
     assert.equal((await admin.request('/staff/' + employeeId, {
@@ -580,7 +606,8 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.match(audit.body, /Payment recorded/);
     assert.doesNotMatch(audit.body, /SAMPLE-MOBILE-REF|Sample diagnosis|Test-personal-password/);
     assert.equal(await auditLogs.countDocuments({ action: 'billing.payment' }), 2);
-    assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice' }), 1);
+    assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice', target: invoiceId }), 1);
+    assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice', target: feeInvoiceId }), 1);
     assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.receipt' }), 2);
     assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.dispense' }), 2);
     assert.ok(await auditLogs.countDocuments({ action: 'report.exported' }) >= 2);

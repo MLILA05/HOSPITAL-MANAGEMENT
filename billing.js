@@ -28,8 +28,11 @@ export function visitCharges(visit, services, dispensations = []) {
     return [mapItem('dispense', entry._id, rx.medicineName + ' · ' + rx.strength,
       entry.unitPriceMinor ?? rx.priceMinor, entry.quantity)];
   });
+  const fee = visit.visit.consultationFee;
   return [
-    ...services.map(service => mapItem('service', service._id, service.name, service.priceMinor)),
+    ...(fee ? [mapItem('consultation', visit._id, fee.name, fee.priceMinor)] : []),
+    ...services.filter(service => !fee || !/^consultations?$/i.test(service.category)).map(service =>
+      mapItem('service', service._id, service.name, service.priceMinor)),
     ...(visit.visit.labOrders || []).map(test => mapItem('lab', test._id, test.testName, test.priceMinor)),
     ...medicineCharges,
   ].filter(item => !billed.has(item.key));

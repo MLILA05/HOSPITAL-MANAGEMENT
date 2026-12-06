@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { availableDoctors, can } from './roles.js';
 import { effectiveLabPrice } from './laboratory.js';
+import { availableConsultationFees } from './consultation-fees.js';
 import { patientId, patientSearch } from './patients.js';
 import { consultationPage, errorPage, visitListPage, walkInPage } from './views.js';
 
@@ -138,6 +139,17 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     res.redirect(303, '/visits?notice=walk-in');
   });
 
+  async function feesForVisit(record, date) {
+    if (record.visit.status !== 'waiting') return [];
+    const db = await getDatabase();
+    const legacyIds = (record.visit.billedChargeKeys || []).filter(key => key.startsWith('service:'))
+      .map(key => id(key.slice(8))).filter(Boolean);
+    const legacy = legacyIds.length && await db.billingServices.findOne({
+      _id: { $in: legacyIds }, category: /^consultations?$/i,
+    }, { projection: { _id: 1 } });
+    return legacy ? [] : availableConsultationFees(db, record.doctorId, date);
+  }
+
   async function renderConsultation(req, res, record, { status = 200, ...options } = {}) {
     const { labTests, medicines } = await getDatabase();
     const active = { active: true };
@@ -149,8 +161,9 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     const date = eatNow().slice(0, 10);
     const priced = items => items.map(item => ({ ...item, priceMinor: effectiveLabPrice(item, date) }))
       .filter(item => item.priceMinor !== null);
+    const fees = await feesForVisit(record, date);
     res.status(status).send(consultationPage(req.context, record, {
-      ...options, tests: priced(tests), products: priced(products), orderId: new ObjectId().toString(),
+      ...options, fees, tests: priced(tests), products: priced(products), orderId: new ObjectId().toString(),
       prescriptionId: new ObjectId().toString(),
     }));
   }
@@ -187,15 +200,28 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     if (action === 'close' && (!values.symptoms || !values.diagnosis || !values.treatmentPlan)) {
       return fail('Record the symptoms, diagnosis and treatment plan before closing the consultation.');
     }
+    const preserveBillingState = record.visit.status === 'waiting';
+    let feeSnapshot;
+    if (preserveBillingState) {
+      const date = eatNow().slice(0, 10);
+      const fees = await feesForVisit(record, date);
+      if (fees.length) {
+        const chosen = fees.find(fee => fee._id.toString() === req.body.feeId);
+        if (!chosen) return fail('Select the applicable consultation type.');
+        feeSnapshot = { ...chosen, pricedOn: date };
+      }
+    }
     const now = new Date();
     const changes = {
       'visit.status': action === 'close' ? 'closed' : 'in_consultation',
       'visit.startedAt': record.visit.startedAt || now,
       'visit.consultation': { ...values, recordedBy: req.context.user._id, updatedAt: now },
+      ...(feeSnapshot ? { 'visit.consultationFee': feeSnapshot } : {}),
       ...(action === 'close' ? { 'visit.closedAt': now, 'visit.closedBy': req.context.user._id } : {}),
     };
     const result = await appointments.updateOne({
       ...assigned(req, _id), 'visit.status': { $in: ['waiting','in_consultation'] }, 'visit.revision': record.visit.revision,
+      ...(preserveBillingState ? { 'visit.billedChargeKeys': record.visit.billedChargeKeys ?? { $exists: false } } : {}),
     }, { $set: changes, $inc: { 'visit.revision': 1 } });
     if (!result.modifiedCount) return conflict();
     await req.audit(action === 'close' ? 'consultation.closed' : 'consultation.saved', _id);

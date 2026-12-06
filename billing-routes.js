@@ -10,7 +10,7 @@ const visitStatus = { $in: ['waiting','in_consultation','closed'] };
 const pageSize = 20;
 const billableVisit = {
   patientId: 1, patientName: 1, doctorName: 1, date: 1, kind: 1,
-  'visit.status': 1, 'visit.openedAt': 1, 'visit.billedChargeKeys': 1,
+  'visit.status': 1, 'visit.openedAt': 1, 'visit.billedChargeKeys': 1, 'visit.consultationFee': 1,
   'visit.labOrders._id': 1, 'visit.labOrders.testName': 1, 'visit.labOrders.priceMinor': 1,
   'visit.prescriptions._id': 1, 'visit.prescriptions.medicineName': 1, 'visit.prescriptions.strength': 1,
   'visit.prescriptions.priceMinor': 1, 'visit.prescriptions.quantity': 1,
@@ -141,29 +141,34 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     if (!_id) return unavailable(req, res);
     const invoiceId = id(field(req.body.invoiceId, 24));
     const supplied = typeof req.body.charges === 'string' ? [req.body.charges] : req.body.charges;
-    const chargeKeys = Array.isArray(supplied) ? [...new Set(supplied)].sort() : [];
+    const requestedChargeKeys = Array.isArray(supplied) ? [...new Set(supplied)].sort() : [];
     const fail = (error, status = 400) => showVisit(req, res, _id, { invoiceId: invoiceId?.toString(), error, status });
-    if (!invoiceId || !chargeKeys.length || chargeKeys.some(key => !/^(service|lab|dispense):[a-f\d]{24}$/.test(key))) {
+    if (!invoiceId || requestedChargeKeys.some(key => !/^(service|lab|dispense):[a-f\d]{24}$/.test(key))) {
       return fail('Select at least one available charge.');
     }
     const { client, appointments, invoices, billingServices, stockMovements, auditLogs } = await getDatabase();
     const actor = req.context.user;
-    const invoiceKey = { _id: invoiceId, visitId: _id, createdBy: actor._id, chargeKeys };
+    const invoiceKey = { _id: invoiceId, visitId: _id, createdBy: actor._id, requestedChargeKeys };
     const redirect = () => res.redirect(303, '/billing/invoices/' + invoiceId + '?notice=issued');
     try {
       await client.withSession(session => session.withTransaction(async () => {
         if (await invoices.findOne(invoiceKey, { session, projection: { _id: 1 } })) return;
         const visit = await appointments.findOne({ _id, 'visit.status': visitStatus }, { session, projection: billableVisit });
         if (!visit) throw new BillingConflict('The visit is unavailable for billing.');
-        const serviceIds = chargeKeys.filter(key => key.startsWith('service:')).map(key => id(key.slice(8)));
+        const serviceIds = requestedChargeKeys.filter(key => key.startsWith('service:')).map(key => id(key.slice(8)));
         const services = await billingServices.find({ _id: { $in: serviceIds }, active: true }, { session }).toArray();
-        const dispenseIds = chargeKeys.filter(key => key.startsWith('dispense:')).map(key => id(key.slice(9)));
+        const dispenseIds = requestedChargeKeys.filter(key => key.startsWith('dispense:')).map(key => id(key.slice(9)));
         const dispensations = await stockMovements.find({ _id: { $in: dispenseIds }, visitId: _id, type: 'dispense' }, { session }).toArray();
-        const selected = new Set(chargeKeys);
-        const items = visitCharges(visit, services, dispensations).filter(item => selected.has(item.key));
-        if (items.length !== chargeKeys.length) {
+        const selected = new Set(requestedChargeKeys);
+        const available = visitCharges(visit, services, dispensations);
+        const items = available.filter(item => selected.has(item.key));
+        if (items.length !== requestedChargeKeys.length) {
           throw new BillingConflict('One or more charges were already invoiced or are no longer available.');
         }
+        const fee = available.find(item => item.key.startsWith('consultation:'));
+        if (fee) items.unshift(fee);
+        if (!items.length) throw new BillingConflict('There are no available charges to invoice.');
+        const chargeKeys = items.map(item => item.key).sort();
         const totalMinor = items.reduce((sum, item) => sum + item.amountMinor, 0);
         if (!Number.isSafeInteger(totalMinor) || totalMinor < 0) {
           throw new BillingConflict('The total is too large. Select fewer charges and try again.');
@@ -173,7 +178,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         }, { $addToSet: { 'visit.billedChargeKeys': { $each: chargeKeys } } }, { session });
         if (!claimed.modifiedCount) throw new BillingConflict('These charges have already been invoiced.');
         await invoices.insertOne({
-          ...invoiceKey, patientId: visit.patientId, patientName: visit.patientName, items, totalMinor, paidMinor: 0,
+          ...invoiceKey, chargeKeys, patientId: visit.patientId, patientName: visit.patientName, items, totalMinor, paidMinor: 0,
           status: totalMinor === 0 ? 'paid' : 'unpaid', createdAt: new Date(), createdByName: actor.name,
         }, { session });
         await writeAudit(auditLogs, actor, 'billing.invoice', invoiceId, session);

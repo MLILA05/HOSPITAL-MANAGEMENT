@@ -33,6 +33,7 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'medicines.manage') || can(user, 'pharmacy.inventory') ? navLink('/medicines', 'Medicines', active) : ''}
       ${can(user, 'billing.manage') ? navLink('/billing', 'Billing', active) : ''}
       ${can(user, 'services.manage') ? navLink('/services', 'Service prices', active) : ''}
+      ${can(user, 'services.manage') ? navLink('/consultation-fees', 'Consultation fees', active) : ''}
       ${can(user, 'reports.operations') || can(user, 'reports.finance') ? navLink('/reports', 'Reports', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
@@ -485,7 +486,7 @@ const consultationFields = [
 ];
 
 export function consultationPage(context, record, {
-  values = record.visit.consultation || {}, notice, error, tests = [], orderId, products = [], prescriptionId,
+  values = record.visit.consultation || {}, notice, error, tests = [], orderId, products = [], prescriptionId, fees = [],
 } = {}) {
   const closed = record.visit.status === 'closed';
   return layout({ ...context, title: 'Consultation', active: '/visits', content: `
@@ -498,12 +499,18 @@ export function consultationPage(context, record, {
         <a href="/patients/${record.patientId}">Open patient profile</a>
       </div>
       <p><strong>Reason for the visit.</strong> ${escape(record.reason)}</p>
+      ${record.visit.consultationFee ? `<p><strong>Consultation fee.</strong> ${escape(record.visit.consultationFee.name)}
+        · TZS ${formatPrice(record.visit.consultationFee.priceMinor)}</p>` : ''}
       ${closed ? `<dl class="consultation-notes">
         ${consultationFields.map(([key, label]) => `<dt>${label}</dt><dd>${escape(values[key] || 'Not recorded')}</dd>`).join('')}
       </dl><p>Closed on ${visitDateTime.format(new Date(record.visit.closedAt))} EAT.</p>` :
       `<form action="/visits/${record._id}/consultation" method="post" class="stack">
         ${csrfField(context.csrf)}
         <input type="hidden" name="revision" value="${record.visit.revision}">
+        ${fees.length ? `<label>Consultation type<select name="feeId" required>
+          <option value="">Select consultation type</option>
+          ${options(fees, values.feeId, fee => fee.name + ' · ' + fee.departmentName + ' · TZS ' + formatPrice(fee.priceMinor))}
+        </select></label>` : ''}
         ${consultationFields.map(([key, label, max]) => `<label>${label}<textarea name="${key}" rows="3" maxlength="${max}">${escape(values[key])}</textarea></label>`).join('')}
         <div class="form-actions">
           <button class="button secondary" name="action" value="save">Save notes</button>
@@ -1093,6 +1100,8 @@ export function billingVisitPage(context, { visit, charges, issued, error, invoi
       <h2>Available charges</h2>
       ${charges.length ? `<form method="post" action="/billing/visits/${visit._id}" class="stack">
         ${csrfField(context.csrf)}<input type="hidden" name="invoiceId" value="${escape(invoiceId)}">
+        ${charges.filter(item => item.key.startsWith('consultation:')).map(item =>
+          `<p><strong>Automatically included:</strong> ${escape(item.description)} · ${tzMoney(item.amountMinor)}</p>`).join('')}
         ${Object.entries(groups).map(([key, label]) => {
           const items = charges.filter(item => item.key.startsWith(key + ':'));
           return items.length ? `<fieldset><legend>${label}</legend><div class="choices">
@@ -1246,4 +1255,52 @@ export function auditPage(context, { rows, action, page, hasNext }) {
         ${hasNext ? `<a class="button secondary" href="${toPage(page + 1)}">Next</a>` : ''}
       </nav>` : ''}
     </section>` });
+}
+
+
+export function consultationFeesPage(context, { rows, q, page, hasNext, units, editing, values, today, error, message }) {
+  const names = new Map(units.map(unit => [unit._id.toString(), unit.name]));
+  const list = rows.map(fee => `<tr><td><strong>${escape(fee.name)}</strong></td>
+    <td>${escape(names.get(fee.departmentId.toString()) || 'Department unavailable')}</td>
+    <td>${fee.currentPrice == null ? 'Scheduled' : tzMoney(fee.currentPrice)}</td><td>${accountStatus(fee.active)}</td>
+    <td><a class="button compact secondary" href="/consultation-fees/${fee._id}/edit">Edit</a></td>
+  </tr>`).join('');
+  return layout({ ...context, title: 'Consultation fees', active: '/consultation-fees', content: `
+    ${titleBlock('Consultation fees', 'Set the fees for each consultation type and department.')}
+    ${flash(message, error)}
+    <div class="management-grid">
+      <section class="panel form-panel">
+        <h2>${editing ? 'Edit consultation fee' : 'Add consultation fee'}</h2>
+        <form class="stack" action="/consultation-fees${editing ? '/' + editing : ''}" method="post">
+          ${csrfField(context.csrf)}
+          ${editing ? `<input type="hidden" name="revision" value="${escape(values.revision)}">` : ''}
+          <label>Consultation type<input name="name" value="${escape(values.name)}" maxlength="120" required></label>
+          <label>Department<select name="departmentId" required><option value="">Select department</option>
+            ${options(units.filter(unit => unit.active !== false || unit._id.toString() === values.departmentId),
+              values.departmentId, unit => unit.name)}
+          </select></label>
+          <label>Description<textarea name="description" maxlength="600" rows="3">${escape(values.description)}</textarea></label>
+          <label>Fee (TZS)<input name="price" inputmode="decimal" maxlength="13" required
+            value="${escape(values.priceInput ?? (values.price == null ? '' : formatPrice(values.price)))}"></label>
+          <label>Effective date (EAT)<input name="effectiveOn" type="date" min="${today}"
+            value="${escape(values.effectiveOn || today)}" required></label>
+          ${editing ? `<label class="checkbox"><input type="checkbox" name="active" value="yes" ${values.active ? 'checked' : ''}>Active fee</label>` : ''}
+          <div class="form-actions"><button class="button primary">Save fee</button>
+            ${editing ? '<a class="button secondary" href="/consultation-fees">Cancel</a>' : ''}</div>
+        </form>
+        ${values.priceHistory?.length ? `<h2>Price history</h2><ul>${[...values.priceHistory].reverse().map(entry =>
+          `<li>${tzMoney(entry.priceMinor)} from ${escape(entry.effectiveOn)} · ${escape(entry.actorName)}</li>`).join('')}</ul>` : ''}
+      </section>
+      <section class="panel list-panel">
+        <form class="search-form list-search" method="get" action="/consultation-fees">
+          <label>Find a consultation type<input type="search" name="q" maxlength="120" value="${escape(q)}"></label>
+          <button class="button secondary">Search</button>
+        </form>
+        ${list ? `<div class="table-scroll manage-table" role="region" aria-label="Consultation fees" tabindex="0"><table>
+          <thead><tr><th scope="col">Type</th><th scope="col">Department</th><th scope="col">Current fee</th>
+          <th scope="col">Status</th><th scope="col">Action</th></tr></thead><tbody>${list}</tbody></table></div>` :
+          '<p class="empty">No consultation fees recorded.</p>'}
+        ${pageLinks('/consultation-fees', page, hasNext, q)}
+      </section>
+    </div>` });
 }

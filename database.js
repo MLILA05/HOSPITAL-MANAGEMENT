@@ -13,9 +13,13 @@ export async function connectDatabase() {
     const departments = database.collection('departments');
     const sessions = database.collection('sessions');
     const patients = database.collection('patients');
+    const labTests = database.collection('lab_tests');
     const appointments = database.collection('appointments');
 
     await Promise.all([
+      labTests.createIndex({ code: 1 }, { unique: true }),
+      labTests.createIndex({ nameKey: 1 }, { unique: true }),
+      appointments.createIndex({ 'visit.labOrders.status': 1 }, { sparse: true }),
       staff.createIndex({ username: 1 }, { unique: true }),
       departments.createIndex({ code: 1 }, { unique: true }),
       departments.createIndex({ nameKey: 1 }, { unique: true }),
@@ -34,7 +38,7 @@ export async function connectDatabase() {
       appointments.createIndex({ 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
       appointments.createIndex({ doctorId: 1, 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
     ]);
-    return { client, staff, departments, sessions, patients, appointments };
+    return { client, staff, departments, sessions, patients, appointments, labTests };
   } catch (error) {
     await client.close();
     throw error;

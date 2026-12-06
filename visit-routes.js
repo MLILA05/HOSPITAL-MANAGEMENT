@@ -133,13 +133,23 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     res.redirect(303, '/visits?notice=walk-in');
   });
 
+  async function renderConsultation(req, res, record, { status = 200, ...options } = {}) {
+    const { labTests } = await getDatabase();
+    const tests = record.visit.status === 'closed' ? [] :
+      await labTests.find({ active: true }, { projection: { code: 1, name: 1 } }).sort({ name: 1, _id: 1 }).toArray();
+    res.status(status).send(consultationPage(req.context, record, {
+      ...options, tests, orderId: new ObjectId().toString(),
+    }));
+  }
+
   app.get('/visits/:id/consultation', signedIn, canConsult, async (req, res) => {
     const _id = id(req.params.id);
     const { appointments } = await getDatabase();
     const record = _id && await appointments.findOne(assigned(req, _id));
     if (!record) return notFound(req, res);
-    const notice = new Map([['saved', 'Consultation saved.'], ['closed', 'Consultation closed.']]).get(req.query.notice);
-    res.send(consultationPage(req.context, record, { notice }));
+    const notice = new Map([['saved', 'Consultation saved.'], ['closed', 'Consultation closed.'],
+      ['lab-ordered', 'Laboratory test ordered.']]).get(req.query.notice);
+    return renderConsultation(req, res, record, { notice });
   });
 
   app.post('/visits/:id/consultation', signedIn, canConsult, checkCsrf, async (req, res) => {
@@ -156,7 +166,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
       symptoms: field(req.body.symptoms, 3000), findings: field(req.body.findings, 3000),
       diagnosis: field(req.body.diagnosis, 1500), treatmentPlan: field(req.body.treatmentPlan, 3000),
     };
-    const fail = error => res.status(400).send(consultationPage(req.context, record, { values, error }));
+    const fail = error => renderConsultation(req, res, record, { status: 400, values, error });
     if (!['save','close'].includes(action) || values.diagnosis.length > 1500 ||
         [values.symptoms, values.findings, values.treatmentPlan].some(value => value.length > 3000)) {
       return fail('Check the consultation action and the length of the notes.');

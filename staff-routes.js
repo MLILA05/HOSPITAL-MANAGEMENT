@@ -8,6 +8,11 @@ const objectId = value => /^[a-f0-9]{24}$/i.test(value) ? ObjectId.createFromHex
 const active = { $ne: false };
 const managed = { role: { $ne: 'admin' }, roles: { $ne: 'admin' } };
 
+const laboratoryAccess = (roles, body) => ({
+  verify: roles.includes('lab_technician') && body.labVerify === 'yes',
+  publish: roles.includes('lab_technician') && body.labPublish === 'yes',
+});
+
 function selectedRoles(raw) {
   const selected = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : [];
   return [...new Set(selected)];
@@ -37,6 +42,9 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
         ['Appointments today', appointments.countDocuments({ date, status: { $in: ['pending','approved'] } })],
         ['Patients waiting', appointments.countDocuments({ 'visit.status': 'waiting' })],
         ['Active consultations', appointments.countDocuments({ 'visit.status': 'in_consultation' })],
+        ['Visits with laboratory work pending', appointments.countDocuments({
+          'visit.labOrders.status': { $in: ['requested','accepted','collected','entered','verified'] },
+        })],
       );
     } else if (can(user, 'appointments.manage')) {
       metrics.push(
@@ -90,6 +98,7 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
       roles: selectedRoles(req.body.roles), departmentId: text(req.body.departmentId, 24),
     };
     const departmentId = objectId(values.departmentId);
+    values.labAccess = laboratoryAccess(values.roles, req.body);
     const password = req.body.password;
     const fail = error => renderStaff(req, res, { values, error, status: 400 });
     if (!values.name || values.name.length > 100 || !/^[a-z0-9._-]{3,40}$/.test(values.username) ||
@@ -134,6 +143,7 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
       departmentId: text(req.body.departmentId, 24), active: req.body.active === 'yes',
       recordVersion: employee.recordVersion, username: employee.username,
     };
+    values.labAccess = laboratoryAccess(values.roles, req.body);
     const fail = (error, status = 400) => renderStaff(req, res, { values, editing: employeeId, error, status });
     if (revision !== String(employee.recordVersion ?? 0)) {
       return renderStaff(req, res, { error: 'This account changed. Open it again to review the latest details.', status: 409 });
@@ -150,11 +160,13 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
       return fail('Enter a name and select at least one staff role.');
     }
     const accessChanged = values.active !== (employee.active !== false) ||
+      values.labAccess.verify !== (employee.labAccess?.verify === true) ||
+      values.labAccess.publish !== (employee.labAccess?.publish === true) ||
       [...values.roles].sort().join() !== userRoles(employee).sort().join();
     const result = await staff.updateOne({
       _id: employeeId, ...managed, recordVersion: employee.recordVersion ?? { $exists: false },
     }, {
-      $set: { name: values.name, roles: values.roles, active: values.active, departmentId,
+      $set: { name: values.name, roles: values.roles, active: values.active, departmentId, labAccess: values.labAccess,
         updatedAt: new Date(), updatedBy: req.context.user._id },
       $unset: { role: '' },
       $inc: { recordVersion: 1, ...(accessChanged ? { authVersion: 1 } : {}) },

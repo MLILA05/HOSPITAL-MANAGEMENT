@@ -1,6 +1,7 @@
 import { can, roleNames, roles, userRoles } from './roles.js';
 import { patientNumber } from './patients.js';
 import { vitalFields } from './nursing.js';
+import { formatPrice, labLabels, publishedResult } from './laboratory.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -23,6 +24,8 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
       ${can(user, 'visits.register') || can(user, 'consultations.record') ? navLink('/visits', 'Visits', active) : ''}
       ${can(user, 'nursing.record') ? navLink('/nursing', 'Nursing', active) : ''}
+      ${can(user, 'laboratory.process') ? navLink('/laboratory', 'Laboratory', active) : ''}
+      ${can(user, 'laboratory.catalog') ? navLink('/lab-tests', 'Lab tests', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
@@ -198,6 +201,8 @@ export function dashboardPage(context, metrics) {
     ['patients.directory', '/patients', 'Find a patient'],
     ['appointments.manage', '/appointments/new', 'New appointment'],
     ['nursing.record', '/nursing', 'View assigned patients'],
+    ['laboratory.process', '/laboratory', 'Open laboratory queue'],
+    ['laboratory.catalog', '/lab-tests', 'Manage lab tests'],
   ].filter(([permission]) => can(user, permission));
   if (can(user, 'appointments.manage') || can(user, 'appointments.assigned')) {
     actions.push(['', '/appointments', 'View appointments']);
@@ -206,7 +211,6 @@ export function dashboardPage(context, metrics) {
     actions.push(['', '/visits', 'View visits']);
   }
   const upcoming = {
-    lab_technician: 'Laboratory orders and results',
     pharmacist: 'Prescriptions and pharmacy stock',
     cashier: 'Invoices and payments',
   };
@@ -268,6 +272,10 @@ export function staffPage(context, { rows, units, page, hasNext, q, values, erro
           </select></label>
           <fieldset><legend>Roles</legend><div class="choices">
             ${roles.filter(role => role !== 'admin').map(role => `<label><input type="checkbox" name="roles" value="${role}" ${selected.has(role) ? 'checked' : ''}>${roleNames[role]}</label>`).join('')}
+          </div></fieldset>
+          <fieldset><legend>Laboratory permissions for technician accounts</legend><div class="choices">
+            <label><input type="checkbox" name="labVerify" value="yes" ${values.labAccess?.verify ? 'checked' : ''}>Verify results</label>
+            <label><input type="checkbox" name="labPublish" value="yes" ${values.labAccess?.publish ? 'checked' : ''}>Publish verified results</label>
           </div></fieldset>
           ${editing ? `<label class="checkbox"><input type="checkbox" name="active" value="yes" ${values.active !== false ? 'checked' : ''}> Account active</label>` : ''}
           <div class="form-actions"><button class="button primary" ${!editing && !eligible.length ? 'disabled' : ''}>${editing ? 'Save changes' : 'Create account'}</button>
@@ -467,7 +475,7 @@ const consultationFields = [
   ['diagnosis', 'Diagnosis', 1500], ['treatmentPlan', 'Treatment plan', 3000],
 ];
 
-export function consultationPage(context, record, { values = record.visit.consultation || {}, notice, error } = {}) {
+export function consultationPage(context, record, { values = record.visit.consultation || {}, notice, error, tests = [], orderId } = {}) {
   const closed = record.visit.status === 'closed';
   return layout({ ...context, title: 'Consultation', active: '/visits', content: `
     ${titleBlock('Consultation', escape(record.patientName) + ' · ' + patientNumber(record.patientId),
@@ -495,7 +503,8 @@ export function consultationPage(context, record, { values = record.visit.consul
     <section class="panel form-panel nursing-history">
       <h2>Nursing assessments</h2>
       ${assessmentHistory(record.visit.assessments)}
-    </section>` });
+    </section>
+    ${consultationLaboratory(context, record, tests, orderId)}` });
 }
 
 function assessmentHistory(assessments = []) {
@@ -586,5 +595,156 @@ export function nursingAssessmentPage(context, record, { entryKey, notice, error
     <section class="panel form-panel nursing-history">
       <h2>Recorded assessments</h2>
       ${assessmentHistory(record.visit.assessments)}
+    </section>` });
+}
+
+const labBadge = status => '<span class="badge lab-' + escape(status) + '">' + escape(labLabels[status]) + '</span>';
+
+function labValues(result) {
+  return `<dl class="consultation-notes">
+    <dt>Result</dt><dd>${escape(result.resultText)}</dd>
+    ${result.unit ? `<dt>Unit</dt><dd>${escape(result.unit)}</dd>` : ''}
+    ${result.referenceRange ? `<dt>Reference range</dt><dd>${escape(result.referenceRange)}</dd>` : ''}
+  </dl>`;
+}
+
+function consultationLaboratory(context, record, tests, orderId) {
+  const history = record.visit.labOrders ?? [];
+  const closed = record.visit.status === 'closed';
+  return `<section class="panel form-panel nursing-history">
+    <h2>Laboratory</h2>
+    ${closed || !can(context.user, 'laboratory.order') ? '' : `<form method="post" action="/visits/${record._id}/lab-orders" class="search-form lab-order-form">
+      ${csrfField(context.csrf)}
+      <input type="hidden" name="orderId" value="${escape(orderId)}">
+      <label>Test<select name="testId" required>
+        <option value="">${tests.length ? 'Select an active test' : 'No active lab tests available'}</option>
+        ${options(tests, '', item => item.name + ' · ' + item.code)}
+      </select></label>
+      <button class="button primary" ${tests.length ? '' : 'disabled'}>Order test</button>
+    </form>`}
+    ${history.length ? `<ol class="assessment-history">${[...history].reverse().map(order => {
+      const result = publishedResult(order);
+      return `<li>
+        <h3>${escape(order.testName)} <span class="cell-meta">${escape(order.testCode)}</span></h3>
+        ${labBadge(order.status)}
+        ${result ? `<p>Published result · Revision ${result.number}</p>${labValues(result)}` : '<p>No published result yet.</p>'}
+      </li>`;
+    }).join('')}</ol>` : '<p>No laboratory tests ordered.</p>'}
+  </section>`;
+}
+
+export function labCataloguePage(context, { rows, q, page, hasNext, editing, values, error, notice }) {
+  const price = values.price ?? (values.priceMinor === undefined ? '' : formatPrice(values.priceMinor));
+  const items = rows.map(test => `<tr>
+    <td><strong>${escape(test.name)}</strong></td><td>${escape(test.code)}</td>
+    <td>${formatPrice(test.priceMinor)}</td><td>${accountStatus(test.active)}</td>
+    <td><a class="button compact secondary" href="/lab-tests/${test._id}/edit" aria-label="Edit ${escape(test.name)}">Edit</a></td>
+  </tr>`).join('');
+  return layout({ ...context, title: 'Lab tests', active: '/lab-tests', content: `
+    ${titleBlock('Lab tests', 'Manage the tests doctors can order and their prices.')}
+    ${flash(notice, error)}
+    <div class="management-grid">
+      <section class="panel form-panel">
+        <h2>${editing ? 'Edit laboratory test' : 'Add laboratory test'}</h2>
+        <form class="stack" method="post" action="/lab-tests${editing ? '/' + editing : ''}">
+          ${csrfField(context.csrf)}
+          ${editing ? `<input type="hidden" name="revision" value="${escape(values.revision)}">` : ''}
+          <label>Test name<input name="name" value="${escape(values.name)}" maxlength="120" required></label>
+          <label>Test code<input name="code" value="${escape(values.code)}" minlength="2" maxlength="24" required></label>
+          <label>Price (TZS)<input name="price" inputmode="decimal" value="${escape(price)}" maxlength="13" required></label>
+          ${editing ? `<label class="checkbox"><input name="active" type="checkbox" value="yes" ${values.active !== false ? 'checked' : ''}>Test active</label>` : ''}
+          <div class="form-actions"><button class="button primary">Save test</button>
+            ${editing ? '<a class="button secondary" href="/lab-tests">Cancel</a>' : ''}</div>
+        </form>
+      </section>
+      <section class="panel list-panel">
+        <form class="search-form list-search" action="/lab-tests" method="get">
+          <label>Find a test<input name="q" type="search" maxlength="120" value="${escape(q)}" placeholder="Test name or code"></label>
+          <button class="button secondary">Search</button>
+        </form>
+        ${items ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Laboratory tests"><table>
+          <thead><tr><th scope="col">Test</th><th scope="col">Code</th><th scope="col">Price (TZS)</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+          <tbody>${items}</tbody></table></div>` : '<p class="empty">No laboratory tests found.</p>'}
+        ${pageLinks('/lab-tests', page, hasNext, q)}
+      </section>
+    </div>` });
+}
+
+export function labQueuePage(context, { rows, status, q, page, hasNext }) {
+  const queueUrl = number => escape('/laboratory?' + new URLSearchParams({ q, status, page: number }));
+  const items = rows.map(record => `<tr>
+    <td><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+    <td>${escape(record.orders.testName)}</td>
+    <td>${visitDateTime.format(new Date(record.orders.orderedAt))} EAT</td>
+    <td>${labBadge(record.orders.status)}</td>
+    <td><a class="button compact secondary" href="/laboratory/${record._id}/${record.orders._id}">Open order</a></td>
+  </tr>`).join('');
+  return layout({ ...context, title: 'Laboratory', active: '/laboratory', content: `
+    ${titleBlock('Laboratory', 'Review test orders, specimen records and results.')}
+    <section class="panel list-panel">
+      <form class="search-form list-search" action="/laboratory" method="get">
+        <label>Find a patient<input type="search" name="q" maxlength="120" value="${escape(q)}" placeholder="Name or patient number"></label>
+        <label>Status<select name="status"><option value="">All statuses</option>
+          ${Object.entries(labLabels).map(([value, label]) => `<option value="${value}" ${value === status ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></label>
+        <button class="button secondary">Search</button>
+      </form>
+      ${items ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Laboratory queue"><table>
+        <thead><tr><th scope="col">Patient</th><th scope="col">Test</th><th scope="col">Ordered</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+        <tbody>${items}</tbody></table></div>` : '<p class="empty">No laboratory orders found.</p>'}
+      ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Laboratory pages">
+        ${page > 1 ? `<a class="button secondary" href="${queueUrl(page - 1)}">Previous</a>` : ''}
+        <span>Page ${page}</span>
+        ${hasNext ? `<a class="button secondary" href="${queueUrl(page + 1)}">Next</a>` : ''}
+      </nav>` : ''}
+    </section>` });
+}
+
+export function labDetailPage(context, { visit, order }, { notice, error, values = {} } = {}) {
+  const path = '/laboratory/' + visit._id + '/' + order._id;
+  const fields = csrfField(context.csrf) + '<input type="hidden" name="revision" value="' + order.revision + '">';
+  const form = (action, contents, label, secondary = false) => `<form class="stack" method="post" action="${path}">
+    ${fields}
+    ${contents}<div><button class="button ${secondary ? 'secondary' : 'primary'}" name="action" value="${action}">${label}</button></div>
+  </form>`;
+  const verify = order.status === 'entered' && can(context.user, 'laboratory.verify');
+  const publish = order.status === 'verified' && can(context.user, 'laboratory.publish');
+  const amend = order.results.length > 0;
+  return layout({ ...context, title: 'Laboratory order', active: '/laboratory', content: `
+    ${titleBlock(escape(order.testName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
+      '<a class="button secondary" href="/laboratory">Back to laboratory</a>')}
+    ${flash(notice, error)}
+    <section class="panel form-panel">
+      <div class="consultation-meta">${labBadge(order.status)}<span>Ordered by ${escape(visit.doctorName)}</span></div>
+      ${order.specimen ? `<p><strong>Specimen.</strong> ${escape(order.specimen.type)}
+        ${order.specimen.reference ? ' · ' + escape(order.specimen.reference) : ''}</p>
+        <p class="field-help">Recorded by ${escape(order.specimen.recordedBy.name)} on
+          ${visitDateTime.format(new Date(order.specimen.recordedAt))} EAT.</p>` : ''}
+      ${order.status === 'requested' ? form('accept', '', 'Accept order') : ''}
+      ${order.status === 'accepted' ? form('collect', `
+        <label>Specimen type<input name="specimenType" maxlength="80" value="${escape(values.specimenType)}" required></label>
+        <label>Specimen reference (optional)<input name="specimenReference" maxlength="80" value="${escape(values.specimenReference)}"></label>`,
+        'Record specimen') : ''}
+      ${verify ? form('verify', '', 'Verify latest result') : ''}
+      ${publish ? form('publish', '', 'Publish verified result') : ''}
+      ${order.specimen ? `<details class="lab-result-form" ${!amend || values.resultText !== undefined ? 'open' : ''}>
+        <summary>${amend ? 'Add result revision' : 'Enter result'}</summary>
+        ${form('enter', `<label>Result<textarea name="resultText" maxlength="3000" rows="4" required>${escape(values.resultText)}</textarea></label>
+          <label>Unit (optional)<input name="unit" maxlength="60" value="${escape(values.unit)}"></label>
+          <label>Reference range (optional)<input name="referenceRange" maxlength="200" value="${escape(values.referenceRange)}"></label>
+          ${amend ? `<label>Reason for correction<input name="correctionReason" maxlength="300" value="${escape(values.correctionReason)}" required></label>` : ''}`,
+        amend ? 'Save new revision' : 'Save result', amend)}
+      </details>` : ''}
+    </section>
+    <section class="panel form-panel nursing-history">
+      <h2>Result history</h2>
+      ${order.results.length ? `<ol class="assessment-history">${[...order.results].reverse().map(result => `<li>
+        <h3>Revision ${result.number} ${labBadge(result.publishedAt ? 'published' : result.verifiedAt ? 'verified' : 'entered')}</h3>
+        <p class="field-help">Entered by ${escape(result.enteredBy.name)} · ${visitDateTime.format(new Date(result.enteredAt))} EAT</p>
+        ${result.verifiedBy ? `<p class="field-help">Verified by ${escape(result.verifiedBy.name)} · ${visitDateTime.format(new Date(result.verifiedAt))} EAT</p>` : ''}
+        ${result.publishedBy ? `<p class="field-help">Published by ${escape(result.publishedBy.name)} · ${visitDateTime.format(new Date(result.publishedAt))} EAT</p>` : ''}
+        ${result.correctionReason ? `<p><strong>Correction.</strong> ${escape(result.correctionReason)}</p>` : ''}
+        ${labValues(result)}
+      </li>`).join('')}</ol>` : '<p>No results entered.</p>'}
     </section>` });
 }

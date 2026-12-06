@@ -18,7 +18,7 @@ A staff web application for registering patients and managing appointment reques
 
 - Administrators manage departments and staff and view operational totals. Administrator accounts are provisioned through the operator command. An administrator role by itself does not grant permission to register patients or manage appointments.
 - A staff account can have more than one operational role. New staff created through the website must replace their initial password before continuing. Deactivation or a role change invalidates existing sessions.
-- Nurses can open their assigned visits and record assessments. Laboratory technician, pharmacist and cashier accounts can sign in to their dashboards. Their department workflows are for later phases.
+- Nurses can record assessments for assigned visits. Laboratory technicians can work on laboratory orders. Pharmacy and cashier operations are for later phases.
 - Existing accounts continue to work with their current passwords. Passwords created or changed in this release use bcrypt.
 
 ## Appointment workflow
@@ -53,3 +53,10 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 - Reception can assign or change the nurse from an open visit. One nurse is assigned at a time. Previous assessments retain the recording nurse's name and timestamp.
 - The nurse opens Nursing to record blood pressure, temperature, pulse, breathing rate, oxygen saturation, weight, height or observations. Record only the measurements that were taken.
 - Assessments are added to the history as separate entries. The assigned doctor sees them on the consultation page. Reception can see the assignment and visit status. A closed visit keeps assessments available for review by authorised users.
+
+## Laboratory
+
+- Administrators maintain test codes, names, prices and availability under Lab tests. Orders retain the name, code and price that applied when the doctor ordered the test. Phase 6 does not generate bills.
+- The assigned doctor orders an active test from an open consultation. The technician opens Laboratory to accept the order, record specimen details and enter a result with optional units and reference range.
+- Verification and publication are separate permissions assigned under Staff. The assigned doctor sees only the latest published result. An unpublished correction leaves the last published result visible.
+- Corrections add a revision and a reason. Result entry, verification and publication record the actor and time. Laboratory staff can finish a test after the originating consultation closes.

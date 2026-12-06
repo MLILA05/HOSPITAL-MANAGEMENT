@@ -136,3 +136,10 @@ legend { font-size: .92rem; font-weight: 650; }
 .assessment-history h3 { margin: 0; font-size: 1rem; }
 .assessment-history h3 .cell-meta { font-weight: 400; }
 .assessment-observations { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.lab-requested, .lab-entered { background: #fff0c9; color: #644b0c; }
+.lab-accepted, .lab-collected, .lab-verified { background: #e3effa; color: #254c6d; }
+.lab-published { background: #dcf2e6; color: #17593b; }
+.lab-order-form { margin-block: 12px 16px; }
+.lab-result-form { margin-top: 20px; }
+.lab-result-form summary { cursor: pointer; font-weight: 700; }

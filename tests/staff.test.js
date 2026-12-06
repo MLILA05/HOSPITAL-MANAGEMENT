@@ -8,7 +8,7 @@ import { hashPassword } from '../auth.js';
 const initialPassword = 'Test-initial-password';
 const newPassword = 'Test-personal-password';
 
-test('staff, patient, visit and nursing workflows enforce role-based access', async () => {
+test('hospital workflows enforce role-based access through laboratory publication', async () => {
   process.env.MONGODB_URI = process.env.HMS_TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
   process.env.MONGODB_DATABASE = 'hms_test_' + randomUUID().replaceAll('-', '');
   process.env.SECURE_COOKIES = 'false';
@@ -220,6 +220,77 @@ test('staff, patient, visit and nursing workflows enforce role-based access', as
     assert.equal((await employeeBrowser.request(consultPath)).status, 404);
     assert.equal((await legacyDoctor.request(consultPath)).status, 200);
     assert.equal((await legacyDoctor.request(consultPath, { action: 'close', revision: '0' })).status, 400);
+    const { labTests } = await getDatabase();
+    const { insertedIds: labUsers } = await staff.insertMany([
+      { name: 'Lab Technician', username: 'testlab', roles: ['lab_technician'], passwordHash: legacyHash, departmentId: new ObjectId(departmentId) },
+      { name: 'Lab Reviewer', username: 'labreview', roles: ['lab_technician'], passwordHash: legacyHash, departmentId: new ObjectId(departmentId) },
+    ]);
+    const technician = browser();
+    const reviewer = browser();
+    assert.equal((await technician.login('testlab')).location, '/dashboard');
+    assert.equal((await reviewer.login('labreview')).location, '/dashboard');
+    await reviewer.request('/laboratory');
+    assert.match((await technician.request('/laboratory')).body, /No laboratory orders found/);
+    assert.equal((await technician.request('/lab-tests')).status, 403);
+    assert.equal((await admin.request('/laboratory')).status, 403);
+    assert.equal((await admin.request('/lab-tests', { code: 'TEST1', name: 'Sample Laboratory Test', price: '2500.75' })).location,
+      '/lab-tests?notice=saved');
+    assert.equal((await admin.request('/lab-tests', { code: 'TEST1', name: 'Duplicate', price: '200' })).status, 409);
+    const labTestId = (await labTests.findOne({ code: 'TEST1' }))._id.toString();
+    const orderForm = await legacyDoctor.request(consultPath);
+    const orderId = orderForm.body.match(/name="orderId" value="([a-f\d]{24})"/)[1];
+    assert.match(orderForm.body, /Sample Laboratory Test/);
+    const orderUrl = '/visits/' + intake + '/lab-orders';
+    const detailUrl = '/laboratory/' + intake + '/' + orderId;
+    assert.equal((await employeeBrowser.request(orderUrl, { testId: labTestId, orderId })).status, 404);
+    assert.equal((await legacyDoctor.request(orderUrl, { testId: labTestId, orderId })).location, consultPath + '?notice=lab-ordered');
+    assert.equal((await legacyDoctor.request(orderUrl, { testId: labTestId, orderId })).location, consultPath + '?notice=lab-ordered');
+    const queue = await technician.request('/laboratory?q=' + patientNumber + '&status=requested');
+    assert.match(queue.body, /Sample Laboratory Test/);
+    assert.equal((queue.body.match(/Open order/g) || []).length, 1);
+    assert.equal((await legacyDoctor.request(detailUrl)).status, 403);
+    assert.equal((await technician.request(detailUrl, { action: 'accept', revision: '0' })).location, detailUrl + '?notice=accepted');
+    assert.equal((await technician.request(detailUrl, { action: 'collect', revision: '1', specimenType: 'Sample type', specimenReference: 'QA-ref' })).location,
+      detailUrl + '?notice=collected');
+    assert.equal((await technician.request(detailUrl, { action: 'enter', revision: '2', resultText: 'Recorded result <QA>', unit: 'Unit', referenceRange: 'Reference' })).location,
+      detailUrl + '?notice=entered');
+    assert.doesNotMatch((await legacyDoctor.request(consultPath)).body, /Recorded result/);
+    assert.equal((await technician.request(detailUrl, { action: 'verify', revision: '3' })).status, 403);
+    assert.equal((await reviewer.request(detailUrl, { action: 'publish', revision: '3' })).status, 403);
+    const reviewerFields = { name: 'Lab Reviewer', roles: ['lab_technician'], departmentId, active: 'yes' };
+    assert.equal((await admin.request('/staff/' + labUsers[1], { ...reviewerFields, revision: '0', labVerify: 'yes' })).location,
+      '/staff?notice=updated');
+    assert.equal((await reviewer.request(detailUrl)).location, '/login');
+    assert.equal((await reviewer.login('labreview')).location, '/dashboard');
+    await reviewer.request('/laboratory');
+    assert.equal((await reviewer.request(detailUrl, { action: 'verify', revision: '3' })).location, detailUrl + '?notice=verified');
+    assert.equal((await reviewer.request(detailUrl, { action: 'publish', revision: '4' })).status, 403);
+    assert.equal((await admin.request('/staff/' + labUsers[1], {
+      ...reviewerFields, revision: '1', labVerify: 'yes', labPublish: 'yes',
+    })).location, '/staff?notice=updated');
+    assert.equal((await reviewer.login('labreview')).location, '/dashboard');
+    await reviewer.request('/laboratory');
+    assert.equal((await reviewer.request(detailUrl, { action: 'publish', revision: '4' })).location, detailUrl + '?notice=published');
+    assert.match((await legacyDoctor.request(consultPath)).body, /Recorded result &lt;QA&gt;/);
+    assert.equal((await technician.request(detailUrl, { action: 'enter', revision: '5', resultText: 'Corrected result' })).status, 400);
+    assert.equal((await technician.request(detailUrl, {
+      action: 'enter', revision: '5', resultText: 'Corrected result', correctionReason: 'Sample correction',
+    })).location, detailUrl + '?notice=entered');
+    const unamended = await legacyDoctor.request(consultPath);
+    assert.match(unamended.body, /Recorded result/);
+    assert.doesNotMatch(unamended.body, /Corrected result/);
+    assert.equal((await reviewer.request(detailUrl, { action: 'publish', revision: '6' })).status, 409);
+    assert.equal((await reviewer.request(detailUrl, { action: 'verify', revision: '6' })).status, 303);
+    assert.equal((await reviewer.request(detailUrl, { action: 'publish', revision: '7' })).status, 303);
+    assert.match((await legacyDoctor.request(consultPath)).body, /Corrected result/);
+    assert.match((await technician.request(detailUrl)).body, /Recorded result &lt;QA&gt;/);
+    assert.equal((await admin.request('/lab-tests/' + labTestId, {
+      code: 'TEST1', name: 'Renamed Test', price: '3000', revision: '0',
+    })).location, '/lab-tests?notice=saved');
+    const storedOrder = (await appointments.findOne({ _id: new ObjectId(intake) })).visit.labOrders[0];
+    assert.equal(storedOrder.priceMinor, 250075);
+    assert.equal(storedOrder.testName, 'Sample Laboratory Test');
+    assert.doesNotMatch((await employeeBrowser.request('/visits')).body, /Corrected result/);
     const notes = { symptoms: 'Sample symptoms', findings: 'Sample findings', diagnosis: 'Sample diagnosis', treatmentPlan: 'Example plan' };
     assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '0' })).location,
       consultPath + '?notice=saved');

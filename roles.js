@@ -11,11 +11,11 @@ export const roleNames = Object.freeze({
 export const roles = Object.keys(roleNames);
 
 const grants = {
-  admin: ['staff.manage', 'departments.manage', 'operations.summary'],
+  admin: ['staff.manage', 'departments.manage', 'operations.summary', 'laboratory.catalog'],
   receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage', 'visits.register', 'nursing.assign'],
-  doctor: ['appointments.assigned', 'patients.assigned', 'consultations.record'],
+  doctor: ['appointments.assigned', 'patients.assigned', 'consultations.record', 'laboratory.order'],
   nurse: ['nursing.record'],
-  lab_technician: [],
+  lab_technician: ['laboratory.process'],
   pharmacist: [],
   cashier: [],
 };
@@ -26,7 +26,12 @@ export function userRoles(user) {
 }
 
 export function can(user, permission) {
-  return userRoles(user).some(role => grants[role].includes(permission));
+  const assigned = userRoles(user);
+  if (permission === 'laboratory.verify' || permission === 'laboratory.publish') {
+    const action = permission.split('.')[1];
+    return assigned.includes('lab_technician') && user.labAccess?.[action] === true;
+  }
+  return assigned.some(role => grants[role].includes(permission));
 }
 
 export function availableDoctors() {

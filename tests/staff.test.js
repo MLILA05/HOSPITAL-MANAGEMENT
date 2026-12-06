@@ -8,7 +8,7 @@ import { hashPassword } from '../auth.js';
 const initialPassword = 'Test-initial-password';
 const newPassword = 'Test-personal-password';
 
-test('hospital workflows enforce role-based access through laboratory publication', async () => {
+test('hospital workflows enforce role-based access through medicine dispensing', async () => {
   process.env.MONGODB_URI = process.env.HMS_TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
   process.env.MONGODB_DATABASE = 'hms_test_' + randomUUID().replaceAll('-', '');
   process.env.SECURE_COOKIES = 'false';
@@ -291,6 +291,72 @@ test('hospital workflows enforce role-based access through laboratory publicatio
     assert.equal(storedOrder.priceMinor, 250075);
     assert.equal(storedOrder.testName, 'Sample Laboratory Test');
     assert.doesNotMatch((await employeeBrowser.request('/visits')).body, /Corrected result/);
+    await staff.insertOne({ name: 'Test Pharmacist', username: 'testpharmacy', roles: ['pharmacist'], passwordHash: legacyHash });
+    const pharmacist = browser();
+    assert.equal((await pharmacist.login('testpharmacy')).location, '/dashboard');
+    await pharmacist.request('/pharmacy');
+    assert.equal((await admin.request('/pharmacy')).status, 403);
+    const product = {
+      name: 'Sample Medicine', code: 'QA-MED', strength: 'QA strength', dosageForm: 'Tablet',
+      stockUnit: 'tablet', price: '150.25', reorder: '2',
+    };
+    assert.equal((await pharmacist.request('/medicines', product)).status, 403);
+    assert.equal((await admin.request('/medicines', product)).location, '/medicines?notice=saved');
+    assert.equal((await admin.request('/medicines', product)).status, 409);
+    const { medicines, medicineBatches, stockMovements } = await getDatabase();
+    const medicineId = (await medicines.findOne({ code: 'QA-MED' }))._id;
+    const stockUrl = '/medicines/' + medicineId + '/stock';
+    assert.equal((await admin.request(stockUrl)).status, 403);
+    const stockForm = await pharmacist.request(stockUrl);
+    const receiptId = stockForm.body.match(/name="receiptId" value="([a-f\d]{24})"/)[1];
+    const expiresOn = new Date(Date.now() + 100 * 86400000).toISOString().slice(0, 10);
+    const receipt = { receiptId, batchNumber: 'QA-A', expiresOn, quantity: '3', reference: 'Sample receipt' };
+    const stockRepeats = await Promise.all([pharmacist.request(stockUrl, receipt), pharmacist.request(stockUrl, receipt)]);
+    assert.ok(stockRepeats.every(response => response.location === stockUrl + '?notice=received'));
+    assert.equal(await stockMovements.countDocuments({ medicineId, type: 'receipt' }), 1);
+    assert.equal((await pharmacist.request(stockUrl, {
+      ...receipt, receiptId: new ObjectId().toString(), expiresOn: '2000-01-01',
+    })).status, 400);
+    assert.equal((await pharmacist.request(stockUrl, {
+      ...receipt, receiptId: new ObjectId().toString(), batchNumber: 'QA-B', quantity: '2',
+    })).location, stockUrl + '?notice=received');
+    assert.equal((await pharmacist.request(stockUrl, {
+      ...receipt, receiptId: new ObjectId().toString(), expiresOn: '2099-01-01',
+    })).status, 409);
+    const batchA = await medicineBatches.findOne({ medicineId, batchKey: 'QA-A' });
+    const batchB = await medicineBatches.findOne({ medicineId, batchKey: 'QA-B' });
+    const { insertedId: expiredId } = await medicineBatches.insertOne({
+      medicineId, batchKey: 'QA-OLD', batchNumber: 'QA-OLD', expiresOn: '2000-01-01', quantity: 10,
+    });
+    const doctorPrescription = await legacyDoctor.request(consultPath);
+    const prescriptionId = doctorPrescription.body.match(/name="prescriptionId" value="([a-f\d]{24})"/)[1];
+    const rxUrl = '/visits/' + intake + '/prescriptions';
+    const pharmacyUrl = '/pharmacy/' + intake + '/' + prescriptionId;
+    const directions = { prescriptionId, medicineId, dosage: 'Sample dosage', frequency: 'Sample frequency',
+      duration: 'Sample duration', quantity: '5', instructions: 'Sample instructions' };
+    assert.equal((await employeeBrowser.request(rxUrl, directions)).status, 404);
+    assert.equal((await legacyDoctor.request(rxUrl, directions)).location, consultPath + '?notice=prescribed');
+    assert.equal((await legacyDoctor.request(rxUrl, directions)).location, consultPath + '?notice=prescribed');
+    assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.prescriptions.length, 1);
+    assert.equal((await employeeBrowser.request(pharmacyUrl)).status, 403);
+    assert.match((await pharmacist.request('/pharmacy?q=' + patientNumber)).body, /Sample Medicine/);
+    const pendingRx = await pharmacist.request(pharmacyUrl);
+    assert.doesNotMatch(pendingRx.body, /QA-OLD|Sample nursing observation/);
+    const dispenseId = pendingRx.body.match(/name="dispenseId" value="([a-f\d]{24})"/)[1];
+    const dispensing = { dispenseId, batchId: batchA._id, quantity: '3' };
+    assert.equal((await pharmacist.request(pharmacyUrl, { ...dispensing, batchId: expiredId, quantity: '1' })).status, 409);
+    assert.equal((await pharmacist.request(pharmacyUrl, { ...dispensing, quantity: '4' })).status, 409);
+    assert.equal((await medicineBatches.findOne({ _id: batchA._id })).quantity, 3);
+    const dispenseRepeats = await Promise.all([
+      pharmacist.request(pharmacyUrl, dispensing), pharmacist.request(pharmacyUrl, dispensing),
+    ]);
+    assert.ok(dispenseRepeats.every(response => response.location === pharmacyUrl + '?notice=dispensed'));
+    assert.equal(await stockMovements.countDocuments({ prescriptionId: new ObjectId(prescriptionId) }), 1);
+    assert.equal((await medicineBatches.findOne({ _id: batchA._id })).quantity, 0);
+    assert.match((await pharmacist.request(pharmacyUrl)).body, /Partially dispensed/);
+    assert.match((await pharmacist.request('/medicines')).body, /Low stock/);
+    assert.match((await pharmacist.request(stockUrl)).body, /Expired/);
+    const secondDispense = { dispenseId: new ObjectId().toString(), batchId: batchB._id, quantity: '2' };
     const notes = { symptoms: 'Sample symptoms', findings: 'Sample findings', diagnosis: 'Sample diagnosis', treatmentPlan: 'Example plan' };
     assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '0' })).location,
       consultPath + '?notice=saved');
@@ -298,7 +364,15 @@ test('hospital workflows enforce role-based access through laboratory publicatio
     assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '0' })).status, 409);
     assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'close', revision: '1' })).location,
       consultPath + '?notice=closed');
+    const competing = await Promise.all([
+      pharmacist.request(pharmacyUrl, secondDispense),
+      pharmacist.request(pharmacyUrl, { ...secondDispense, dispenseId: new ObjectId().toString() }),
+    ]);
+    assert.deepEqual(competing.map(response => response.status).sort(), [303, 409]);
+    assert.equal((await medicineBatches.findOne({ _id: batchB._id })).quantity, 0);
+    assert.match((await pharmacist.request('/pharmacy?status=dispensed')).body, /Sample Medicine/);
     const closed = await legacyDoctor.request(consultPath);
+    assert.match(closed.body, /5 of 5 tablet/);
     assert.match(closed.body, /Sample diagnosis/);
     assert.match(closed.body, /Second nursing observation/);
     assert.doesNotMatch((await secondNurse.request(nursingPath)).body, /Sample diagnosis/);

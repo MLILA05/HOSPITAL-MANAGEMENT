@@ -18,7 +18,7 @@ A staff web application for registering patients and managing appointment reques
 
 - Administrators manage departments and staff and view operational totals. Administrator accounts are provisioned through the operator command. An administrator role by itself does not grant permission to register patients or manage appointments.
 - A staff account can have more than one operational role. New staff created through the website must replace their initial password before continuing. Deactivation or a role change invalidates existing sessions.
-- Nurses can record assessments for assigned visits. Laboratory technicians can work on laboratory orders. Pharmacy and cashier operations are for later phases.
+- Nurses can record assessments for assigned visits. Laboratory technicians can work on laboratory orders. Pharmacists can receive stock and dispense prescriptions. Cashier operations are for a later phase.
 - Existing accounts continue to work with their current passwords. Passwords created or changed in this release use bcrypt.
 
 ## Appointment workflow
@@ -31,7 +31,7 @@ The default server binds to the local computer. Before use on a hospital network
 
 ## Testing
 
-Run npm test with a local MongoDB server. Set HMS_TEST_MONGODB_URI to use a different test server. The integration test creates and removes its own temporary database with sample accounts and patients.
+Run npm test with a local MongoDB replica set. Stock receipts and dispensing use MongoDB transactions, which require a replica set or Atlas. Set HMS_TEST_MONGODB_URI to use a different test server. The integration test creates and removes its own temporary database with sample accounts and patients.
 
 The Vercel deployment uses MongoDB for live testing. Use sample data. The PostgreSQL foundation in foundation/ is reserved for a future migration.
 
@@ -60,3 +60,9 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 - The assigned doctor orders an active test from an open consultation. The technician opens Laboratory to accept the order, record specimen details and enter a result with optional units and reference range.
 - Verification and publication are separate permissions assigned under Staff. The assigned doctor sees only the latest published result. An unpublished correction leaves the last published result visible.
 - Corrections add a revision and a reason. Result entry, verification and publication record the actor and time. Laboratory staff can finish a test after the originating consultation closes.
+
+## Medicine stock and dispensing
+
+- The administrator registers medicines and selling prices under Medicines. Each medicine has a fixed stock unit. The pharmacist records deliveries by batch number and expiry date. The catalogue shows low stock and expired quantities.
+- Doctors prescribe from an open consultation. Each entry retains the medicine details and price at the time it was issued. Pharmacists may fill a prescription in parts and use more than one batch. A batch can be used through its recorded expiry date in East Africa Time.
+- Stock, the prescription and the dispensing record update in one transaction. Retrying the same submission is counted once. Phase 7 does not create invoices or collect payments.

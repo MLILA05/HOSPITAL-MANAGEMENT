@@ -134,11 +134,15 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
   });
 
   async function renderConsultation(req, res, record, { status = 200, ...options } = {}) {
-    const { labTests } = await getDatabase();
-    const tests = record.visit.status === 'closed' ? [] :
-      await labTests.find({ active: true }, { projection: { code: 1, name: 1 } }).sort({ name: 1, _id: 1 }).toArray();
+    const { labTests, medicines } = await getDatabase();
+    const active = { active: true };
+    const [tests, products] = record.visit.status === 'closed' ? [[], []] : await Promise.all([
+      labTests.find(active, { projection: { code: 1, name: 1 } }).sort({ name: 1, _id: 1 }).toArray(),
+      medicines.find(active, { projection: { code: 1, name: 1, strength: 1, dosageForm: 1, stockUnit: 1 } })
+        .sort({ name: 1, _id: 1 }).toArray(),
+    ]);
     res.status(status).send(consultationPage(req.context, record, {
-      ...options, tests, orderId: new ObjectId().toString(),
+      ...options, tests, products, orderId: new ObjectId().toString(), prescriptionId: new ObjectId().toString(),
     }));
   }
 
@@ -148,7 +152,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     const record = _id && await appointments.findOne(assigned(req, _id));
     if (!record) return notFound(req, res);
     const notice = new Map([['saved', 'Consultation saved.'], ['closed', 'Consultation closed.'],
-      ['lab-ordered', 'Laboratory test ordered.']]).get(req.query.notice);
+      ['lab-ordered', 'Laboratory test ordered.'], ['prescribed', 'Prescription issued.']]).get(req.query.notice);
     return renderConsultation(req, res, record, { notice });
   });
 

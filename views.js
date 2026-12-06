@@ -26,6 +26,8 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'nursing.record') ? navLink('/nursing', 'Nursing', active) : ''}
       ${can(user, 'laboratory.process') ? navLink('/laboratory', 'Laboratory', active) : ''}
       ${can(user, 'laboratory.catalog') ? navLink('/lab-tests', 'Lab tests', active) : ''}
+      ${can(user, 'pharmacy.dispense') ? navLink('/pharmacy', 'Pharmacy', active) : ''}
+      ${can(user, 'medicines.manage') || can(user, 'pharmacy.inventory') ? navLink('/medicines', 'Medicines', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
@@ -203,6 +205,7 @@ export function dashboardPage(context, metrics) {
     ['nursing.record', '/nursing', 'View assigned patients'],
     ['laboratory.process', '/laboratory', 'Open laboratory queue'],
     ['laboratory.catalog', '/lab-tests', 'Manage lab tests'],
+    ['pharmacy.dispense', '/pharmacy', 'Open dispensing queue'],
   ].filter(([permission]) => can(user, permission));
   if (can(user, 'appointments.manage') || can(user, 'appointments.assigned')) {
     actions.push(['', '/appointments', 'View appointments']);
@@ -211,7 +214,6 @@ export function dashboardPage(context, metrics) {
     actions.push(['', '/visits', 'View visits']);
   }
   const upcoming = {
-    pharmacist: 'Prescriptions and pharmacy stock',
     cashier: 'Invoices and payments',
   };
   const pending = userRoles(user).map(role => upcoming[role]).filter(Boolean);
@@ -475,7 +477,9 @@ const consultationFields = [
   ['diagnosis', 'Diagnosis', 1500], ['treatmentPlan', 'Treatment plan', 3000],
 ];
 
-export function consultationPage(context, record, { values = record.visit.consultation || {}, notice, error, tests = [], orderId } = {}) {
+export function consultationPage(context, record, {
+  values = record.visit.consultation || {}, notice, error, tests = [], orderId, products = [], prescriptionId,
+} = {}) {
   const closed = record.visit.status === 'closed';
   return layout({ ...context, title: 'Consultation', active: '/visits', content: `
     ${titleBlock('Consultation', escape(record.patientName) + ' · ' + patientNumber(record.patientId),
@@ -504,7 +508,8 @@ export function consultationPage(context, record, { values = record.visit.consul
       <h2>Nursing assessments</h2>
       ${assessmentHistory(record.visit.assessments)}
     </section>
-    ${consultationLaboratory(context, record, tests, orderId)}` });
+    ${consultationLaboratory(context, record, tests, orderId)}
+    ${consultationPrescriptions(context, record, products, prescriptionId)}` });
 }
 
 function assessmentHistory(assessments = []) {
@@ -746,5 +751,206 @@ export function labDetailPage(context, { visit, order }, { notice, error, values
         ${result.correctionReason ? `<p><strong>Correction.</strong> ${escape(result.correctionReason)}</p>` : ''}
         ${labValues(result)}
       </li>`).join('')}</ol>` : '<p>No results entered.</p>'}
+    </section>` });
+}
+
+function prescriptionBadge(item) {
+  if (item.status === 'dispensed') return '<span class="badge approved">Dispensed</span>';
+  return '<span class="badge pending">' + (item.dispensedQuantity ? 'Partially dispensed' : 'Awaiting dispensing') + '</span>';
+}
+
+function prescriptionDirections(item) {
+  return `<dl class="demographics">
+    <div><dt>Dosage</dt><dd>${escape(item.dosage)}</dd></div>
+    <div><dt>Frequency</dt><dd>${escape(item.frequency)}</dd></div>
+    <div><dt>Duration</dt><dd>${escape(item.duration)}</dd></div>
+    <div><dt>Dispensed</dt><dd>${item.dispensedQuantity} of ${item.quantity} ${escape(item.stockUnit)}</dd></div>
+  </dl>${item.instructions ? `<p class="assessment-observations"><strong>Instructions.</strong> ${escape(item.instructions)}</p>` : ''}`;
+}
+
+function consultationPrescriptions(context, record, products, prescriptionId) {
+  const history = record.visit.prescriptions || [];
+  const canOrder = record.visit.status !== 'closed' && can(context.user, 'prescriptions.issue');
+  return `<section class="panel form-panel nursing-history">
+    <h2>Prescriptions</h2>
+    ${canOrder ? `<details class="lab-result-form">
+      <summary>Prescribe medicine</summary>
+      <form method="post" action="/visits/${record._id}/prescriptions" class="form-grid prescription-form">
+        ${csrfField(context.csrf)}
+        <input type="hidden" name="prescriptionId" value="${escape(prescriptionId)}">
+        <label class="wide">Medicine<select name="medicineId" required>
+          <option value="">${products.length ? 'Select a medicine' : 'No active medicines available'}</option>
+          ${options(products, '', item => item.name + ' · ' + item.strength + ' · ' + item.dosageForm + ' (' + item.stockUnit + ')')}
+        </select></label>
+        <label>Dosage<input name="dosage" maxlength="100" required></label>
+        <label>Frequency<input name="frequency" maxlength="100" required></label>
+        <label>Duration<input name="duration" maxlength="100" required></label>
+        <label>Quantity in stock units<input name="quantity" type="number" min="1" max="9999999" step="1" required></label>
+        <label class="wide">Additional instructions (optional)<textarea name="instructions" rows="2" maxlength="500"></textarea></label>
+        <div class="form-actions wide"><button class="button primary" ${products.length ? '' : 'disabled'}>Issue prescription</button></div>
+      </form>
+    </details>` : ''}
+    ${history.length ? `<ol class="assessment-history">${[...history].reverse().map(item => `<li>
+      <h3>${escape(item.medicineName)} · ${escape(item.strength)} · ${escape(item.dosageForm)}</h3>
+      ${prescriptionBadge(item)}
+      ${prescriptionDirections(item)}
+    </li>`).join('')}</ol>` : '<p>No medicines prescribed.</p>'}
+  </section>`;
+}
+
+export function medicinePage(context, { rows, stock, q, page, hasNext, editing, values, error, notice }) {
+  const manage = can(context.user, 'medicines.manage');
+  const inventory = can(context.user, 'pharmacy.inventory');
+  const balances = new Map(stock.map(item => [item._id.toString(), item]));
+  const items = rows.map(item => {
+    const { available = 0, expired = 0 } = balances.get(item._id.toString()) || {};
+    return `<tr>
+      <td><strong>${escape(item.name)}</strong><span class="cell-meta">${escape(item.strength)} · ${escape(item.dosageForm)}</span></td>
+      <td>${escape(item.code)}</td><td>${formatPrice(item.priceMinor)}</td>
+      <td>${available} ${escape(item.stockUnit)}
+        ${item.active && available <= item.reorderLevel ? '<span class="cell-meta">Low stock</span>' : ''}
+        ${expired ? `<span class="cell-meta">${expired} expired</span>` : ''}</td>
+      <td>${accountStatus(item.active)}</td>
+      <td class="row-actions">${manage ? `<a class="button compact secondary" href="/medicines/${item._id}/edit" aria-label="Edit ${escape(item.name)}">Edit</a>` : ''}
+        ${inventory ? `<a class="button compact secondary" href="/medicines/${item._id}/stock" aria-label="Stock for ${escape(item.name)}">Stock</a>` : ''}</td>
+    </tr>`;
+  }).join('');
+  const price = values.price ?? (values.priceMinor === undefined ? '' : formatPrice(values.priceMinor));
+  return layout({ ...context, title: 'Medicines', active: '/medicines', content: `
+    ${titleBlock('Medicines', manage ? 'Maintain medicine details and selling prices.' : 'Review available stock and manage medicine batches.')}
+    ${flash(notice, error)}
+    <div class="${manage ? 'management-grid' : 'inventory-layout'}">
+      ${manage ? `<section class="panel form-panel">
+        <h2>${editing ? 'Edit medicine' : 'Add medicine'}</h2>
+        <form class="stack" method="post" action="/medicines${editing ? '/' + editing : ''}">
+          ${csrfField(context.csrf)}
+          ${editing ? `<input type="hidden" name="revision" value="${escape(values.revision)}">` : ''}
+          <label>Medicine name<input name="name" maxlength="120" value="${escape(values.name)}" required></label>
+          <label>Medicine code<input name="code" minlength="2" maxlength="24" value="${escape(values.code)}" required></label>
+          <label>Strength<input name="strength" maxlength="60" value="${escape(values.strength)}" required></label>
+          <label>Dosage form<input name="dosageForm" maxlength="60" value="${escape(values.dosageForm)}" required></label>
+          <label>Stock unit<input name="stockUnit" maxlength="30" value="${escape(values.stockUnit)}" ${editing ? 'readonly' : 'required'}></label>
+          <label>Selling price (TZS per stock unit)<input name="price" inputmode="decimal" maxlength="13" value="${escape(price)}" required></label>
+          <label>Low-stock threshold<input name="reorder" type="number" min="0" max="9999999" value="${escape(values.reorder ?? values.reorderLevel ?? 0)}" required></label>
+          ${editing ? `<label class="checkbox"><input name="active" type="checkbox" value="yes" ${values.active !== false ? 'checked' : ''}>Medicine active</label>` : ''}
+          <div class="form-actions"><button class="button primary">Save medicine</button>
+            ${editing ? '<a class="button secondary" href="/medicines">Cancel</a>' : ''}</div>
+        </form>
+      </section>` : ''}
+      <section class="panel list-panel">
+        <form class="search-form list-search" method="get" action="/medicines">
+          <label>Find a medicine<input type="search" name="q" value="${escape(q)}" maxlength="120" placeholder="Medicine name or code"></label>
+          <button class="button secondary">Search</button>
+        </form>
+        ${items ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Medicines"><table>
+          <thead><tr><th scope="col">Medicine</th><th scope="col">Code</th><th scope="col">Price (TZS)</th><th scope="col">Stock</th>
+            <th scope="col">Status</th><th scope="col">Action</th></tr></thead><tbody>${items}</tbody></table></div>` :
+          '<p class="empty">No medicines found.</p>'}
+        ${pageLinks('/medicines', page, hasNext, q)}
+      </section>
+    </div>` });
+}
+
+function pharmacyMovements(movements, unit, label) {
+  return movements.length ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="${label}"><table>
+    <thead><tr><th scope="col">Recorded at</th><th scope="col">Action</th><th scope="col">Batch</th>
+      <th scope="col">Quantity</th><th scope="col">Recorded by</th></tr></thead>
+    <tbody>${movements.map(movement => `<tr>
+      <td>${visitDateTime.format(new Date(movement.createdAt))} EAT</td>
+      <td>${movement.type === 'receipt' ? 'Received' : 'Dispensed'}${movement.reference ? `<span class="cell-meta">${escape(movement.reference)}</span>` : ''}</td>
+      <td>${escape(movement.batchNumber)}</td><td>${movement.quantity} ${escape(unit)}</td><td>${escape(movement.staffName)}</td>
+    </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No stock movements recorded.</p>';
+}
+
+export function stockPage(context, { medicine, batches, movements, page, today, hasNext, values, error, receiptId, notice }) {
+  const path = '/medicines/' + medicine._id + '/stock';
+  return layout({ ...context, title: 'Medicine stock', active: '/medicines', content: `
+    ${titleBlock(escape(medicine.name), escape(medicine.code + ' · ' + medicine.strength + ' · ' + medicine.dosageForm),
+      '<a class="button secondary" href="/medicines">Back to medicines</a>')}
+    ${flash(notice, error)}
+    <div class="management-grid">
+      <section class="panel form-panel">
+        <h2>Receive stock</h2>
+        ${medicine.active ? `<form method="post" action="${path}" class="stack">
+          ${csrfField(context.csrf)}
+          <input type="hidden" name="receiptId" value="${escape(receiptId)}">
+          <label>Batch number<input name="batchNumber" maxlength="80" value="${escape(values.batchNumber)}" required></label>
+          <label>Expiry date<input name="expiresOn" type="date" min="${today}" value="${escape(values.expiresOn)}" required></label>
+          <label>Quantity (${escape(medicine.stockUnit)})<input name="quantity" type="number" min="1" max="9999999" step="1" value="${escape(values.quantity)}" required></label>
+          <label>Delivery reference (optional)<input name="reference" maxlength="120" value="${escape(values.reference)}"></label>
+          <div><button class="button primary">Record receipt</button></div>
+        </form>` : '<p>This medicine is inactive. Existing batches remain visible.</p>'}
+      </section>
+      <section class="panel list-panel patient-history">
+        <h2>Medicine batches</h2>
+        ${batches.length ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Medicine batches"><table>
+          <thead><tr><th scope="col">Batch</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th></tr></thead>
+          <tbody>${batches.map(batch => `<tr><td>${escape(batch.batchNumber)}</td><td>${formatDate(batch.expiresOn)}</td>
+            <td>${batch.quantity} ${escape(medicine.stockUnit)}</td><td>${batch.expiresOn < today ? '<span class="badge cancelled">Expired</span>' :
+              batch.quantity > 0 ? '<span class="badge approved">Available</span>' : 'Out of stock'}</td></tr>`).join('')}</tbody></table></div>` :
+          '<p class="empty">No batches recorded.</p>'}
+        ${pageLinks(path, page, hasNext)}
+      </section>
+    </div>
+    <section class="panel list-panel patient-history nursing-history">
+      <h2>Recent stock movements</h2>${pharmacyMovements(movements, medicine.stockUnit, 'Stock movements')}
+    </section>` });
+}
+
+export function pharmacyQueuePage(context, { rows, q, page, status, hasNext }) {
+  const link = number => escape('/pharmacy?' + new URLSearchParams({ q, status, page: number }));
+  return layout({ ...context, title: 'Pharmacy', active: '/pharmacy', content: `
+    ${titleBlock('Pharmacy', 'Review prescriptions and dispense them from available batches.',
+      '<a class="button secondary" href="/medicines">View medicine stock</a>')}
+    <section class="panel list-panel">
+      <form class="search-form list-search" method="get" action="/pharmacy">
+        <label>Find a patient<input name="q" type="search" value="${escape(q)}" maxlength="120" placeholder="Name or patient number"></label>
+        <label>Status<select name="status">
+          <option value="issued" ${status === 'issued' ? 'selected' : ''}>Awaiting or partially dispensed</option>
+          <option value="dispensed" ${status === 'dispensed' ? 'selected' : ''}>Fully dispensed</option>
+        </select></label>
+        <button class="button secondary">Search</button>
+      </form>
+      ${rows.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Dispensing queue"><table>
+        <thead><tr><th scope="col">Patient</th><th scope="col">Medicine</th><th scope="col">Doctor</th><th scope="col">Status</th>
+          <th scope="col">Action</th></tr></thead>
+        <tbody>${rows.map(row => `<tr>
+          <td><strong>${escape(row.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(row.patientId)}</span></td>
+          <td>${escape(row.prescriptions.medicineName)} · ${escape(row.prescriptions.strength)}</td><td>${escape(row.doctorName)}</td>
+          <td>${prescriptionBadge(row.prescriptions)}</td>
+          <td><a class="button compact secondary" href="/pharmacy/${row._id}/${row.prescriptions._id}">Open prescription</a></td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No prescriptions found.</p>'}
+      ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Pharmacy pages">
+        ${page > 1 ? `<a class="button secondary" href="${link(page - 1)}">Previous</a>` : ''}
+        <span>Page ${page}</span>
+        ${hasNext ? `<a class="button secondary" href="${link(page + 1)}">Next</a>` : ''}
+      </nav>` : ''}
+    </section>` });
+}
+
+export function prescriptionPage(context, { visit, prescription }, { batches, movements, values, error, notice, dispenseId }) {
+  const remaining = prescription.quantity - prescription.dispensedQuantity;
+  return layout({ ...context, title: 'Dispense prescription', active: '/pharmacy', content: `
+    ${titleBlock(escape(prescription.medicineName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
+      '<a class="button secondary" href="/pharmacy">Back to pharmacy</a>')}
+    ${flash(notice, error)}
+    <section class="panel form-panel">
+      <h2>Prescription</h2>
+      <div class="consultation-meta">${prescriptionBadge(prescription)}<span>${escape(prescription.strength)} · ${escape(prescription.dosageForm)}</span></div>
+      ${prescriptionDirections(prescription)}
+      ${remaining > 0 ? `<form class="stack" action="/pharmacy/${visit._id}/${prescription._id}" method="post">
+        ${csrfField(context.csrf)}
+        <input type="hidden" name="dispenseId" value="${escape(dispenseId)}">
+        <label>Batch<select name="batchId" required>
+          <option value="">${batches.length ? 'Select a batch' : 'No unexpired stock available'}</option>
+          ${options(batches, values.batchId, item => item.batchNumber + ' · Expires ' + formatDate(item.expiresOn) + ' · ' + item.quantity + ' available')}
+        </select></label>
+        <label>Quantity (${escape(prescription.stockUnit)})<input name="quantity" type="number" min="1" max="${remaining}" step="1"
+          value="${escape(values.quantity)}" required></label>
+        <div><button class="button primary" ${batches.length ? '' : 'disabled'}>Record dispensing</button></div>
+      </form>` : ''}
+    </section>
+    <section class="panel list-panel patient-history nursing-history">
+      <h2>Dispensing history</h2>${pharmacyMovements(movements, prescription.stockUnit, 'Dispensing history')}
     </section>` });
 }

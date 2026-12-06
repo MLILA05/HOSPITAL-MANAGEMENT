@@ -30,7 +30,7 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
   const manageDepartments = requirePermission('departments.manage');
 
   app.get('/dashboard', signedIn, async (req, res) => {
-    const { staff, departments, patients, appointments } = await getDatabase();
+    const { staff, departments, patients, appointments, medicines, medicineBatches } = await getDatabase();
     const { user } = req.context;
     const date = today();
     const metrics = [];
@@ -45,6 +45,8 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
         ['Visits with laboratory work pending', appointments.countDocuments({
           'visit.labOrders.status': { $in: ['requested','accepted','collected','entered','verified'] },
         })],
+        ['Active medicines', medicines.countDocuments({ active: true })],
+        ['Expired batches with stock', medicineBatches.countDocuments({ expiresOn: { $lt: date }, quantity: { $gt: 0 } })],
       );
     } else if (can(user, 'appointments.manage')) {
       metrics.push(
@@ -65,6 +67,11 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
           ...assigned, 'visit.status': { $in: ['waiting', 'in_consultation'] },
         })],
         ['My assigned patients waiting', appointments.countDocuments({ ...assigned, 'visit.status': 'waiting' })],
+      );
+    } else if (can(user, 'pharmacy.dispense')) {
+      metrics.push(
+        ['Visits with prescriptions awaiting dispensing', appointments.countDocuments({ 'visit.prescriptions.status': 'issued' })],
+        ['Expired batches with stock', medicineBatches.countDocuments({ expiresOn: { $lt: date }, quantity: { $gt: 0 } })],
       );
     }
     const figures = await Promise.all(metrics.map(async ([label, count]) => [label, await count]));

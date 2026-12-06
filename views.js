@@ -1,4 +1,5 @@
 import { can, roleNames, roles, userRoles } from './roles.js';
+import { patientNumber } from './patients.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -19,7 +20,7 @@ function layout({ title, active, user, csrf, content }) {
     ${user.mustChangePassword ? '' : `<nav aria-label="Main navigation">
       ${navLink('/dashboard', 'Dashboard', active)}
       ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
-      ${can(user, 'patients.register') ? navLink('/patients/new', 'Register patient', active) : ''}
+      ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
       ${navLink('/account/password', 'Password', active)}
@@ -75,17 +76,25 @@ export function passwordPage(context, error) {
     </section>` });
 }
 
-export function patientPage(context, { values = {}, error, today } = {}) {
-  return layout({ ...context, title: 'Register patient', active: '/patients/new', content: `
-    ${titleBlock('Register patient', 'Create a patient record before booking an appointment.')}
+const sexes = { female: 'Female', male: 'Male', intersex: 'Intersex', unknown: 'Unknown' };
+
+export function patientPage(context, { values = {}, error, today, editing } = {}) {
+  const title = editing ? 'Edit patient details' : 'Register patient';
+  return layout({ ...context, title, active: '/patients', content: `
+    ${titleBlock(title, editing ? escape(patientNumber(editing)) : 'Create a record for a new patient.')}
     <section class="panel form-panel">
       ${flash(null, error)}
-      <form method="post" action="/patients" class="form-grid">
+      <form method="post" action="/patients${editing ? '/' + editing + '/edit' : ''}" class="form-grid">
         ${csrfField(context.csrf)}
+        ${editing ? `<input type="hidden" name="revision" value="${escape(values.recordVersion ?? 0)}">` : ''}
         <label class="wide">Full name<input name="name" value="${escape(values.name)}" maxlength="120" required></label>
         <label>Date of birth<input type="date" name="dateOfBirth" value="${escape(values.dateOfBirth)}" min="1900-01-01" max="${today}" required></label>
         <label>Telephone number<input name="phone" type="tel" value="${escape(values.phone)}" maxlength="25" placeholder="e.g. 0712 345 678" required></label>
-        <div class="form-actions wide"><button class="button primary">Save patient</button><a class="button secondary" href="/appointments">Cancel</a></div>
+        <label>Sex<select name="sex"><option value="">Not recorded</option>${Object.entries(sexes).map(([value, label]) =>
+          `<option value="${value}"${values.sex === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label class="wide">Address (optional)<input name="address" value="${escape(values.address)}" maxlength="200"></label>
+        <div class="form-actions wide"><button class="button primary">${editing ? 'Save changes' : 'Save patient'}</button>
+          <a class="button secondary" href="/patients${editing ? '/' + editing : ''}">Cancel</a></div>
       </form>
     </section>` });
 }
@@ -103,7 +112,7 @@ export function newAppointmentPage(context, { patients, doctors, values = {}, qu
     <section class="panel form-panel">
       ${flash(message, error)}
       <form class="search-form patient-search" method="get" action="/appointments/new">
-        <label>Find a patient<input type="search" name="patientSearch" value="${escape(query)}" placeholder="Patient name or telephone number" maxlength="120"></label>
+        <label>Find a patient<input type="search" name="patientSearch" value="${escape(query)}" placeholder="Patient number, name or telephone" maxlength="120"></label>
         <button class="button secondary">Search</button>
       </form>
       <form method="post" action="/appointments" class="form-grid">
@@ -136,7 +145,8 @@ export function appointmentList(context, { items, query, status, page, hasNext, 
   const labels = { pending: 'Pending', approved: 'Approved', cancelled: 'Cancelled' };
   const editable = can(context.user, 'appointments.manage');
   const rows = items.map(item => `<tr>
-    <td><strong>${escape(item.patientName)}</strong></td>
+    <td><strong>${item.patientId && (editable || item.status === 'approved')
+      ? `<a href="/patients/${item.patientId}">${escape(item.patientName)}</a>` : escape(item.patientName)}</strong></td>
     <td>${escape(item.doctorName)}</td>
     <td><strong>${dateFormat.format(new Date(item.date + 'T00:00:00Z'))}</strong><span class="cell-meta">${escape(item.time)} EAT</span></td>
     <td class="reason">${escape(item.reason)}</td>
@@ -176,6 +186,7 @@ export function dashboardPage(context, metrics) {
     ['staff.manage', '/staff', 'Manage staff'],
     ['departments.manage', '/departments', 'Manage departments'],
     ['patients.register', '/patients/new', 'Register patient'],
+    ['patients.directory', '/patients', 'Find a patient'],
     ['appointments.manage', '/appointments/new', 'New appointment'],
   ].filter(([permission]) => can(user, permission));
   if (can(user, 'appointments.manage') || can(user, 'appointments.assigned')) {
@@ -291,4 +302,70 @@ export function departmentsPage(context, { rows, page, hasNext, values, error, m
         ${pageLinks('/departments', page, hasNext)}
       </section>
     </div>` });
+}
+
+function formatDate(date) {
+  const value = new Date(date + 'T00:00:00Z');
+  return Number.isNaN(value.valueOf()) ? 'Not recorded' : dateFormat.format(value);
+}
+
+export function patientDirectory(context, { rows, q, page, hasNext }) {
+  const results = rows.map(patient => `<tr>
+    <td><strong><a href="/patients/${patient._id}">${escape(patient.name)}</a></strong></td>
+    <td><span class="patient-number">${patientNumber(patient._id)}</span></td>
+    <td>${formatDate(patient.dateOfBirth)}</td>
+    <td>${escape(patient.phone || 'Not recorded')}</td>
+  </tr>`).join('');
+  return layout({ ...context, title: 'Patients', active: '/patients', content: `
+    ${titleBlock('Patients', 'Find a registered patient or create a new record.',
+      '<a class="button primary" href="/patients/new">Register patient</a>')}
+    <section class="panel list-panel">
+      <form class="search-form list-search" method="get" action="/patients">
+        <label>Search patients<input type="search" name="q" value="${escape(q)}" maxlength="120" placeholder="Patient number, name or telephone"></label>
+        <button class="button secondary">Search</button>
+        ${q ? '<a class="button secondary" href="/patients">Clear</a>' : ''}
+      </form>
+      ${results ? `<div class="table-scroll manage-table" role="region" aria-label="Patient results" tabindex="0"><table>
+        <thead><tr><th scope="col">Full name</th><th scope="col">Patient number</th><th scope="col">Date of birth</th><th scope="col">Telephone</th></tr></thead>
+        <tbody>${results}</tbody></table></div>` : '<div class="empty"><strong>No patients found</strong><p>' +
+        (q ? 'Try another name, number or telephone.' : 'New patient records will appear here.') + '</p></div>'}
+      ${pageLinks('/patients', page, hasNext, q)}
+    </section>` });
+}
+
+export function patientProfile(context, { patient, history, page, hasNext, notice }) {
+  const profilePath = '/patients/' + patient._id;
+  const canEdit = can(context.user, 'patients.update');
+  const canBook = can(context.user, 'appointments.manage');
+  const canSeeReasons = history.some(item => typeof item.reason === 'string');
+  const labels = { pending: 'Pending', approved: 'Approved', cancelled: 'Cancelled' };
+  const actions = canEdit || canBook ? `<div class="form-actions">
+    ${canEdit ? `<a class="button secondary" href="${profilePath}/edit">Edit details</a>` : ''}
+    ${canBook ? `<a class="button primary" href="/appointments/new?patient=${patient._id}">New appointment</a>` : ''}
+  </div>` : '';
+  const rows = history.map(item => `<tr>
+    <td>${formatDate(item.date)}<span class="cell-meta">${escape(item.time)} EAT</span></td>
+    <td>${escape(item.doctorName)}</td>
+    <td><span class="badge ${escape(item.status)}">${escape(labels[item.status] || item.status)}</span></td>
+    ${canSeeReasons ? `<td class="reason">${escape(item.reason || '')}</td>` : ''}
+  </tr>`).join('');
+  return layout({ ...context, title: patient.name, active: canEdit ? '/patients' : '/appointments', content: `
+    ${titleBlock(escape(patient.name), '<span class="patient-number">' + patientNumber(patient._id) + '</span>', actions)}
+    ${flash(notice)}
+    <section class="panel patient-details">
+      <h2>Patient details</h2>
+      <dl class="demographics">
+        <div><dt>Date of birth</dt><dd>${formatDate(patient.dateOfBirth)}</dd></div>
+        <div><dt>Sex</dt><dd>${escape(sexes[patient.sex] || 'Not recorded')}</dd></div>
+        <div><dt>Telephone</dt><dd>${escape(patient.phone || 'Not recorded')}</dd></div>
+        <div><dt>Address</dt><dd>${escape(patient.address || 'Not recorded')}</dd></div>
+      </dl>
+    </section>
+    <section class="panel list-panel patient-history">
+      <h2>Appointment history</h2>
+      ${rows ? `<div class="table-scroll manage-table" role="region" aria-label="Appointment history" tabindex="0"><table>
+        <thead><tr><th scope="col">Date and time</th><th scope="col">Doctor</th><th scope="col">Status</th>${canSeeReasons ? '<th scope="col">Reason</th>' : ''}</tr></thead>
+        <tbody>${rows}</tbody></table></div>` : '<p class="empty">No appointments to display.</p>'}
+      ${pageLinks(profilePath, page, hasNext)}
+    </section>` });
 }

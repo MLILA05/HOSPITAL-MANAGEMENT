@@ -115,3 +115,10 @@ legend { font-size: .92rem; font-weight: 650; }
 .choices input, .checkbox input { width: 18px; height: 18px; min-height: 0; accent-color: var(--brand); }
 .field-help { color: var(--muted); font-weight: 400; }
 @media (max-width: 800px) { .management-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.patient-number { font-family: ui-monospace, Consolas, monospace; font-size: .9rem; overflow-wrap: anywhere; }
+.patient-details { padding: 20px; margin-bottom: 20px; }
+.demographics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin: 12px 0 0; }
+.demographics dt { font-size: .9rem; color: var(--muted); }
+.demographics dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.patient-history h2 { padding: 18px 20px 10px; margin: 0; }

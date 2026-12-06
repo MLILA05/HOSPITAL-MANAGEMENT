@@ -63,6 +63,7 @@ test('staff management, sign-in and role-based access', async () => {
     assert.equal((await admin.login('testadmin')).location, '/dashboard');
     assert.match((await admin.request('/dashboard')).body, /Active staff/);
     assert.equal((await admin.request('/patients/new')).status, 403);
+    assert.equal((await admin.request('/patients')).status, 403);
     assert.equal((await admin.request('/appointments')).status, 403);
     assert.equal((await admin.request('/staff/' + adminId + '/edit')).status, 404);
     assert.equal((await browser().request('/departments')).location, '/login');
@@ -101,20 +102,61 @@ test('staff management, sign-in and role-based access', async () => {
     assert.equal((await legacyDoctor.request('/patients/new')).status, 403);
     assert.equal((await legacyDoctor.request('/departments')).status, 403);
 
-    assert.equal((await employeeBrowser.request('/patients', {
-      name: 'Sample Patient', dateOfBirth: '1990-01-01', phone: '0712 345 678',
+    const sample = { name: 'Sample Patient', dateOfBirth: '1990-01-01', phone: '0712 345 678', sex: 'female', address: 'Dar es Salaam' };
+    const registration = await employeeBrowser.request('/patients', sample);
+    assert.equal(registration.status, 303);
+    const profilePath = registration.location.split('?')[0];
+    const patientId = profilePath.split('/').at(-1);
+    const patientNumber = 'HMS-' + patientId.toUpperCase();
+    const profile = await employeeBrowser.request(registration.location);
+    assert.match(profile.body, new RegExp(patientNumber));
+    assert.match(profile.body, /Dar es Salaam/);
+    assert.match(profile.body, /No appointments to display/);
+    for (const q of [patientNumber, 'Sample', '0712 345']) {
+      assert.match((await employeeBrowser.request('/patients?' + new URLSearchParams({ q }))).body, /Sample Patient/);
+    }
+    assert.equal((await admin.request(profilePath)).status, 403);
+    assert.equal((await legacyDoctor.request('/patients')).status, 403);
+    assert.equal((await legacyDoctor.request(profilePath)).status, 404);
+    const demographicFields = { ...sample, name: 'Sample Patient Updated', revision: '0', address: 'Arusha' };
+    assert.equal((await employeeBrowser.request(profilePath + '/edit', demographicFields)).status, 303);
+    assert.equal((await employeeBrowser.request(profilePath + '/edit', { ...demographicFields, address: 'Stale change' })).status, 409);
+    const amended = await employeeBrowser.request(profilePath);
+    assert.match(amended.body, /Arusha/);
+    assert.match(amended.body, new RegExp(patientNumber));
+    assert.doesNotMatch(amended.body, /Stale change/);
+    const { patients } = await getDatabase();
+    const { insertedId: oldPatient } = await patients.insertOne({
+      name: 'Existing Patient', dateOfBirth: '1989-01-01', phone: '0712001111',
+    });
+    assert.match((await employeeBrowser.request('/patients/' + oldPatient)).body,
+      new RegExp('HMS-' + oldPatient.toString().toUpperCase()));
+    assert.equal((await employeeBrowser.request('/patients/' + oldPatient + '/edit', {
+      ...sample, name: 'Existing Patient Updated', revision: '0',
     })).status, 303);
-    const form = await employeeBrowser.request('/appointments/new');
-    assert.match(form.body, /Sample Patient/);
+
+    const form = await employeeBrowser.request('/appointments/new?patient=' + patientId);
+    assert.match(form.body, new RegExp('value="' + patientId + '" selected>Sample Patient Updated'));
     assert.match(form.body, new RegExp('value="' + doctorId + '">Existing Doctor'));
-    const patientId = form.body.match(/<option value="([a-f\d]{24})">Sample Patient/)[1];
     const date = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     assert.equal((await employeeBrowser.request('/appointments', {
       patientId, doctorId, date, time: '09:00', reason: 'Test Appointment',
     })).location, '/appointments?notice=submitted');
     assert.match((await legacyDoctor.request('/appointments')).body, /Test Appointment/);
     assert.doesNotMatch((await legacyDoctor.request('/appointments')).body, />Approve</);
-
+    assert.equal((await legacyDoctor.request(profilePath)).status, 404);
+    const list = await employeeBrowser.request('/appointments');
+    const statusPath = list.body.match(/action="(\/appointments\/[a-f\d]{24}\/status)"/)[1];
+    assert.equal((await employeeBrowser.request(statusPath, { status: 'approved' })).location,
+      '/appointments?notice=approved');
+    const authorizedProfile = await legacyDoctor.request(profilePath);
+    assert.equal(authorizedProfile.status, 200);
+    assert.match(authorizedProfile.body, /Test Appointment/);
+    assert.equal((await legacyDoctor.request(profilePath + '/edit')).status, 403);
+    assert.doesNotMatch((await employeeBrowser.request(profilePath)).body, /Test Appointment/);
+    assert.equal((await employeeBrowser.request(statusPath, { status: 'cancelled' })).location,
+      '/appointments?notice=cancelled');
+    assert.equal((await legacyDoctor.request(profilePath)).status, 404);
     assert.equal((await admin.request('/staff/' + employeeId, {
       ...employee, revision: '0', roles: ['receptionist'],
     })).location, '/staff?notice=updated');

@@ -34,3 +34,9 @@ The default server binds to the local computer. Before use on a hospital network
 Run npm test with a local MongoDB server. Set HMS_TEST_MONGODB_URI to use a different test server. The integration test creates and removes its own temporary database with sample accounts and patients.
 
 The Vercel deployment uses MongoDB for live testing. Use sample data. The PostgreSQL foundation in foundation/ is reserved for a future migration.
+
+## Patient records
+
+- Receptionists can find patients by name, telephone or patient number, edit demographics and open the appointment form from a profile.
+- The displayed patient number is derived from the stable MongoDB record ID, including for patients registered before this release.
+- Receptionists can see scheduling history. Doctors can open a profile while they have an approved appointment for that patient, and the profile shows only their own appointments. Clinical notes and encounter history are for the next clinical phase.

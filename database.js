@@ -27,6 +27,8 @@ export async function connectDatabase() {
       }),
       appointments.createIndex({ date: -1, time: -1, _id: -1 }),
       appointments.createIndex({ doctorId: 1, date: -1, time: -1, _id: -1 }),
+      appointments.createIndex({ patientId: 1, date: -1, time: -1, _id: -1 }),
+      appointments.createIndex({ patientId: 1, doctorId: 1, status: 1 }),
     ]);
     return { client, staff, departments, sessions, patients, appointments };
   } catch (error) {

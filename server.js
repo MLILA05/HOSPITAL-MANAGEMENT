@@ -6,7 +6,9 @@ import { connectDatabase } from './database.js';
 import { acceptablePassword, hashPassword, token, verifyPassword } from './auth.js';
 import { availableDoctors, can, userRoles } from './roles.js';
 import { registerStaffRoutes } from './staff-routes.js';
-import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage, patientPage } from './views.js';
+import { registerPatientRoutes } from './patient-routes.js';
+import { patientSearch } from './patients.js';
+import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views.js';
 
 
 const statuses = ['pending', 'approved', 'cancelled'];
@@ -193,31 +195,12 @@ app.post('/account/password', signedIn, checkCsrf, async (req, res) => {
 
 registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, today });
 
-const canRegister = requirePermission('patients.register');
-app.get('/patients/new', signedIn, canRegister, (req, res) => {
-  res.send(patientPage(req.context, { today: today() }));
-});
-
-app.post('/patients', signedIn, canRegister, checkCsrf, async (req, res) => {
-  const values = {
-    name: field(req.body.name), dateOfBirth: field(req.body.dateOfBirth, 10), phone: field(req.body.phone, 25),
-  };
-  const phone = values.phone.replace(/[\s()-]/g, '');
-  if (values.name.length < 2 || values.name.length > 120 ||
-      !validDate(values.dateOfBirth) || values.dateOfBirth < '1900-01-01' || values.dateOfBirth > today() ||
-      !/^\+?\d{7,15}$/.test(phone)) {
-    return res.status(400).send(patientPage(req.context, {
-      values, today: today(), error: 'Enter a full name, a valid date of birth and a telephone number.',
-    }));
-  }
-  const result = await patients.insertOne({ ...values, phone, createdAt: new Date(), registeredBy: req.context.user._id });
-  res.redirect(303, '/appointments/new?registered=' + result.insertedId);
-});
+registerPatientRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 
 async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
   const query = field(req.query.patientSearch).slice(0, 120);
   const selectedId = id(values.patientId || '');
-  const criteria = query ? { $or: [{ name: search(query) }, { phone: search(query.replace(/[\s()-]/g, '') || query) }] } : {};
+  const criteria = patientSearch(query);
   const [matches, selected, doctors] = await Promise.all([
     patients.find(criteria).sort({ _id: -1 }).limit(30).toArray(),
     selectedId ? patients.findOne({ _id: selectedId }) : null,
@@ -230,7 +213,9 @@ async function renderAppointmentForm(req, res, { values = {}, error, message, st
 }
 
 app.get('/appointments/new', signedIn, canManage, (req, res) => {
+  const selected = id(field(req.query.patient, 24));
   const registered = id(field(req.query.registered, 24));
+  if (selected) return renderAppointmentForm(req, res, { values: { patientId: selected.toString() } });
   return renderAppointmentForm(req, res, registered
     ? { values: { patientId: registered.toString() }, message: 'Patient record saved.' } : {});
 });

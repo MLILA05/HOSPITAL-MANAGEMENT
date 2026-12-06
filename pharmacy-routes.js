@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { writeAudit } from './audit.js';
 import { can } from './roles.js';
-import { parsePrice } from './laboratory.js';
+import { effectiveLabPrice as effectiveMedicinePrice, parsePrice } from './laboratory.js';
 import { patientId } from './patients.js';
 import { errorPage, medicinePage, pharmacyQueuePage, prescriptionPage, stockPage } from './views.js';
 
@@ -33,7 +33,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     const q = field(req.query.q).slice(0, 120);
     const page = pageNumber(req.query.page);
     const search = q ? new RegExp(RegExp.escape(q), 'i') : null;
-    const filter = search ? { $or: [{ name: search }, { code: search }] } : {};
+    const filter = search ? { $or: [{ name: search }, { code: search }, { genericName: search }, { brandName: search }, { category: search }] } : {};
     const results = await medicines.find(filter).sort({ name: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     const rows = results.slice(0, pageSize);
     const stock = await medicineBatches.aggregate([
@@ -44,7 +44,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       } },
     ]).toArray();
     res.status(status).send(medicinePage(req.context, {
-      rows, stock, q, page, editing, values, error, hasNext: results.length > pageSize && page < 100000,
+      rows: rows.map(item => ({ ...item, currentPrice: effectiveMedicinePrice(item, today()) })), stock, q, page, editing, today: today(), values, error, hasNext: results.length > pageSize && page < 100000,
       notice: req.query.notice === 'saved' ? 'Medicine saved.' : '',
     }));
   }
@@ -55,7 +55,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     const { medicines } = await getDatabase();
     const medicine = _id && await medicines.findOne({ _id });
     if (!medicine) return missing(req, res);
-    return showMedicines(req, res, { editing: _id, values: medicine });
+    return showMedicines(req, res, { editing: _id, values: { ...medicine, currentPrice: effectiveMedicinePrice(medicine, today()) } });
   });
 
   async function saveMedicine(req, res) {
@@ -66,14 +66,18 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       strength: field(req.body.strength, 60), dosageForm: field(req.body.dosageForm, 60),
       stockUnit: field(req.body.stockUnit, 30), price: field(req.body.price, 13),
       reorder: field(req.body.reorder, 7), active: editing ? req.body.active === 'yes' : true,
-      revision: field(req.body.revision, 15),
+      revision: field(req.body.revision, 15), effectiveOn: field(req.body.effectiveOn, 10) || today(),
+      genericName: field(req.body.genericName, 120), brandName: field(req.body.brandName, 120),
+      category: field(req.body.category, 100), description: field(req.body.description, 600),
     };
     const priceMinor = parsePrice(values.price);
     const reorderLevel = integer(values.reorder);
     const fail = (error, status = 400) => showMedicines(req, res, { editing, values, error, status });
     if (!/^[A-Z0-9_-]{2,24}$/.test(values.code) || !values.name || values.name.length > 120 || !values.strength ||
         values.strength.length > 60 || !values.dosageForm || values.dosageForm.length > 60 || !values.stockUnit ||
-        values.stockUnit.length > 30 || priceMinor === null || reorderLevel === null) {
+        values.stockUnit.length > 30 || priceMinor === null || reorderLevel === null ||
+        !validDate(values.effectiveOn) || values.effectiveOn < today() || values.genericName.length > 120 ||
+        values.brandName.length > 120 || values.category.length > 100 || values.description.length > 600) {
       return fail('Enter the medicine details, a valid TZS price and a whole-number low-stock threshold.');
     }
     const { medicines } = await getDatabase();
@@ -85,12 +89,24 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       }
     }
     const data = { code: values.code, name: values.name, strength: values.strength, dosageForm: values.dosageForm,
-      stockUnit: values.stockUnit, priceMinor, reorderLevel, active: values.active, updatedAt: new Date(),
+      stockUnit: values.stockUnit, reorderLevel, active: values.active, updatedAt: new Date(),
+      genericName: values.genericName, brandName: values.brandName, category: values.category, description: values.description,
       updatedBy: req.context.user._id };
+    const entry = { priceMinor, effectiveOn: values.effectiveOn, actorId: data.updatedBy,
+      actorName: req.context.user.name, recordedAt: data.updatedAt };
     try {
-      if (!editing) await medicines.insertOne({ ...data, revision: 0, createdAt: data.updatedAt, createdBy: data.updatedBy });
+      if (!editing) await medicines.insertOne({ ...data, priceHistory: [entry], revision: 0, createdAt: data.updatedAt, createdBy: data.updatedBy });
       else {
         if (!/^\d{1,15}$/.test(values.revision)) return conflict(req, res);
+        const previous = await medicines.findOne({ _id: editing, revision: Number(values.revision) });
+        if (!previous) return conflict(req, res);
+        const prior = effectiveMedicinePrice(previous, values.effectiveOn);
+        if (prior !== priceMinor) {
+          data.priceHistory = [...(previous.priceHistory || [{
+            priceMinor: previous.priceMinor, effectiveOn: '1900-01-01', actorName: 'Legacy catalogue',
+            recordedAt: previous.createdAt,
+          }]), { ...entry, previousPriceMinor: prior }];
+        }
         const saved = await medicines.updateOne({ _id: editing, revision: Number(values.revision) },
           { $set: data, $inc: { revision: 1 } });
         if (!saved.modifiedCount) return conflict(req, res);
@@ -114,8 +130,15 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
         .skip((page - 1) * pageSize).limit(pageSize + 1).toArray(),
       stockMovements.find({ medicineId: medicine._id }).sort({ createdAt: -1, _id: -1 }).limit(20).toArray(),
     ]);
+    const receipts = await stockMovements.aggregate([
+      { $match: { medicineId: medicine._id, type: 'receipt', batchId: { $in: batches.map(batch => batch._id) } } },
+      { $group: { _id: '$batchId', quantity: { $sum: '$quantity' } } },
+    ]).toArray();
+    const received = new Map(receipts.map(row => [row._id.toString(), row.quantity]));
     res.status(status).send(stockPage(req.context, {
-      medicine, batches: batches.slice(0, pageSize), movements, page, today: today(),
+      medicine, batches: batches.slice(0, pageSize).map(batch => ({
+        ...batch, quantityReceived: received.get(batch._id.toString()),
+      })), movements, page, today: today(),
       hasNext: batches.length > pageSize && page < 100000,
       values, error, receiptId: values.receiptId || new ObjectId().toString(),
       notice: req.query.notice === 'received' ? 'Stock receipt recorded.' : '',
@@ -138,16 +161,19 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     const values = {
       receiptId: field(req.body.receiptId, 24), batchNumber: field(req.body.batchNumber, 80),
       expiresOn: field(req.body.expiresOn, 10), quantity: field(req.body.quantity, 7), reference: field(req.body.reference, 120),
+      supplier: field(req.body.supplier, 120), purchasePrice: field(req.body.purchasePrice, 13),
     };
     const receiptId = oid(values.receiptId);
     const quantity = integer(values.quantity);
+    const purchasePriceMinor = values.purchasePrice ? parsePrice(values.purchasePrice) : null;
     const expiresOn = values.expiresOn;
     const date = today();
     const fail = (error, status = 400) => showStock(req, res, medicine, {
       values: { ...values, receiptId: receiptId?.toString() }, error, status,
     });
     if (!receiptId || !values.batchNumber || values.batchNumber.length > 80 || !validDate(expiresOn) ||
-        expiresOn < date || !quantity || values.reference.length > 120) {
+        expiresOn < date || !quantity || values.reference.length > 120 || values.supplier.length > 120 ||
+        (values.purchasePrice && purchasePriceMinor === null)) {
       return fail('Enter the batch number, an unexpired date and a positive whole-number quantity.');
     }
     const actor = req.context.user;
@@ -156,7 +182,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     const movementKey = receiptId;
     const exactReceipt = {
       _id: receiptId, type: 'receipt', medicineId: _id, quantity, batchKey, expiresOn,
-      reference: values.reference, recordedBy: actor._id,
+      reference: values.reference, supplier: values.supplier, purchasePriceMinor, recordedBy: actor._id,
     };
     const repeat = () => stockMovements.findOne(exactReceipt, { projection: { _id: 1 } });
     const redirect = () => res.redirect(303, '/medicines/' + _id + '/stock?notice=received');
@@ -207,13 +233,17 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     const visit = await appointments.findOne({ ...target, 'visit.status': open }, { projection: { _id: 1 } });
     if (!visit) return missing(req, res);
     const medicine = await medicines.findOne({ _id: medicineId, active: true });
-    if (!medicine) return res.status(400).send(errorPage(req.context, 'Medicine unavailable', 'Select an active medicine.'));
+    const priceMinor = medicine ? effectiveMedicinePrice(medicine, today()) : null;
+    if (priceMinor === null || !Number.isSafeInteger(priceMinor * quantity)) {
+      return res.status(400).send(errorPage(req.context, 'Medicine unavailable',
+        'Select an active medicine with a current price and check the quantity.'));
+    }
     const saved = await appointments.updateOne({
       ...target, 'visit.status': open, 'visit.prescriptions._id': { $ne: prescriptionId },
     }, { $push: { 'visit.prescriptions': {
       _id: prescriptionId, medicineId, medicineName: medicine.name, medicineCode: medicine.code,
       strength: medicine.strength, dosageForm: medicine.dosageForm, stockUnit: medicine.stockUnit,
-      priceMinor: medicine.priceMinor, ...directions, quantity, dispensedQuantity: 0,
+      priceMinor, ...directions, quantity, dispensedQuantity: 0,
       status: 'issued', createdAt: new Date(), createdBy: doctorId,
     } } });
     if (!saved.modifiedCount) {
@@ -331,7 +361,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
           'visit.prescriptions.$.status': total === latest.quantity ? 'dispensed' : 'issued' } }, { session });
         if (!saved.modifiedCount) throw new StockConflict('This prescription changed. Review the remaining quantity.');
         await stockMovements.insertOne({
-          ...movement, batchNumber: batch.batchNumber, batchKey: batch.batchKey, expiresOn: batch.expiresOn,
+          ...movement, unitPriceMinor: latest.priceMinor, batchNumber: batch.batchNumber, batchKey: batch.batchKey, expiresOn: batch.expiresOn,
           staffName: actor.name, createdAt: now,
         }, { session });
         await writeAudit(auditLogs, actor, movementAction, movementKey, session);

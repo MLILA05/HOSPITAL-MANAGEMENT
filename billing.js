@@ -14,16 +14,23 @@ export const invoiceLabels = Object.freeze({
 export const invoiceNumber = id => 'INV-' + id.toString().toUpperCase();
 export const receiptNumber = id => 'RCT-' + id.toString().toUpperCase();
 
-export function visitCharges(visit, services) {
+export function visitCharges(visit, services, dispensations = []) {
   const billed = new Set(visit.visit.billedChargeKeys || []);
   const mapItem = (prefix, id, description, unitPriceMinor, quantity = 1) => ({
     key: prefix + ':' + id, description, unitPriceMinor, quantity,
     amountMinor: unitPriceMinor * quantity,
   });
+  const prescriptions = new Map((visit.visit.prescriptions || []).map(rx => [rx._id.toString(), rx]));
+  const medicineCharges = dispensations.flatMap(entry => {
+    const rx = prescriptions.get(entry.prescriptionId.toString());
+    // Earlier releases may already have billed the full prescription.
+    if (!rx || billed.has('medicine:' + rx._id)) return [];
+    return [mapItem('dispense', entry._id, rx.medicineName + ' · ' + rx.strength,
+      entry.unitPriceMinor ?? rx.priceMinor, entry.quantity)];
+  });
   return [
     ...services.map(service => mapItem('service', service._id, service.name, service.priceMinor)),
     ...(visit.visit.labOrders || []).map(test => mapItem('lab', test._id, test.testName, test.priceMinor)),
-    ...(visit.visit.prescriptions || []).map(rx =>
-      mapItem('medicine', rx._id, rx.medicineName + ' · ' + rx.strength, rx.priceMinor, rx.quantity)),
+    ...medicineCharges,
   ].filter(item => !billed.has(item.key));
 }

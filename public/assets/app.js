@@ -25,3 +25,21 @@ for (const form of document.querySelectorAll('[data-lab-order]')) {
     }
   });
 }
+
+for (const form of document.querySelectorAll('[data-prescription-price]')) {
+  const medicine = form.elements.medicineId;
+  const quantity = form.elements.quantity;
+  const output = form.querySelector('[data-medicine-subtotal]');
+  form.addEventListener('input', () => {
+    const price = BigInt(medicine.selectedOptions[0]?.dataset.priceMinor || 0);
+    const amount = /^\d{1,7}$/.test(quantity.value) ? price * BigInt(quantity.value) : 0n;
+    output.value = 'TZS ' + (amount / 100n) + '.' + String(amount % 100n).padStart(2, '0');
+  });
+  form.querySelector('[data-medicine-search]').addEventListener('input', event => {
+    const query = event.target.value.trim().toLowerCase();
+    for (const item of medicine.options) {
+      item.hidden = Boolean(item.value) && !item.selected &&
+        !(item.textContent + ' ' + item.dataset.search).toLowerCase().includes(query);
+    }
+  });
+}

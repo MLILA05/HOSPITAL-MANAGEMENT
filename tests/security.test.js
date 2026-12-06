@@ -23,3 +23,16 @@ test('audit and laboratory permissions remain distinct', () => {
   assert.equal(can(technician, 'laboratory.verify'), true);
   assert.equal(can(technician, 'laboratory.publish'), false);
 });
+
+test('medicine charges use only recorded dispensing and respect legacy billed prescriptions', async () => {
+  const { visitCharges } = await import('../billing.js');
+  const rx = { _id: 'rx', medicineName: 'Sample', strength: 'Sample strength', quantity: 10, priceMinor: 125 };
+  const visit = { visit: { prescriptions: [rx] } };
+  assert.deepEqual(visitCharges(visit, []), []);
+  const movements = [{ _id: 'batch-entry', prescriptionId: 'rx', quantity: 3, unitPriceMinor: 125 }];
+  const [charge] = visitCharges(visit, [], movements);
+  assert.equal(charge.key, 'dispense:batch-entry');
+  assert.equal(charge.amountMinor, 375);
+  visit.visit.billedChargeKeys = ['medicine:rx'];
+  assert.deepEqual(visitCharges(visit, [], movements), []);
+});

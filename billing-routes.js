@@ -121,15 +121,16 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
   });
 
   async function showVisit(req, res, _id, { invoiceId, error, status = 200 } = {}) {
-    const { appointments, invoices, billingServices } = await getDatabase();
+    const { appointments, invoices, billingServices, stockMovements } = await getDatabase();
     const visit = _id && await appointments.findOne({ _id, 'visit.status': visitStatus }, { projection: billableVisit });
     if (!visit) return unavailable(req, res);
-    const [services, issued] = await Promise.all([
+    const [services, issued, dispensations] = await Promise.all([
       billingServices.find({ active: true }).sort({ category: 1, name: 1 }).toArray(),
       invoices.find({ visitId: _id }, { projection: { items: 0, chargeKeys: 0 } }).sort({ createdAt: -1, _id: -1 }).toArray(),
+      stockMovements.find({ visitId: _id, type: 'dispense' }).sort({ createdAt: 1, _id: 1 }).toArray(),
     ]);
     res.status(status).send(billingVisitPage(req.context, {
-      visit, charges: visitCharges(visit, services), issued, error, invoiceId: invoiceId || new ObjectId().toString(),
+      visit, charges: visitCharges(visit, services, dispensations), issued, error, invoiceId: invoiceId || new ObjectId().toString(),
     }));
   }
 
@@ -142,10 +143,10 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     const supplied = typeof req.body.charges === 'string' ? [req.body.charges] : req.body.charges;
     const chargeKeys = Array.isArray(supplied) ? [...new Set(supplied)].sort() : [];
     const fail = (error, status = 400) => showVisit(req, res, _id, { invoiceId: invoiceId?.toString(), error, status });
-    if (!invoiceId || !chargeKeys.length || chargeKeys.some(key => !/^(service|lab|medicine):[a-f\d]{24}$/.test(key))) {
+    if (!invoiceId || !chargeKeys.length || chargeKeys.some(key => !/^(service|lab|dispense):[a-f\d]{24}$/.test(key))) {
       return fail('Select at least one available charge.');
     }
-    const { client, appointments, invoices, billingServices, auditLogs } = await getDatabase();
+    const { client, appointments, invoices, billingServices, stockMovements, auditLogs } = await getDatabase();
     const actor = req.context.user;
     const invoiceKey = { _id: invoiceId, visitId: _id, createdBy: actor._id, chargeKeys };
     const redirect = () => res.redirect(303, '/billing/invoices/' + invoiceId + '?notice=issued');
@@ -156,8 +157,10 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         if (!visit) throw new BillingConflict('The visit is unavailable for billing.');
         const serviceIds = chargeKeys.filter(key => key.startsWith('service:')).map(key => id(key.slice(8)));
         const services = await billingServices.find({ _id: { $in: serviceIds }, active: true }, { session }).toArray();
+        const dispenseIds = chargeKeys.filter(key => key.startsWith('dispense:')).map(key => id(key.slice(9)));
+        const dispensations = await stockMovements.find({ _id: { $in: dispenseIds }, visitId: _id, type: 'dispense' }, { session }).toArray();
         const selected = new Set(chargeKeys);
-        const items = visitCharges(visit, services).filter(item => selected.has(item.key));
+        const items = visitCharges(visit, services, dispensations).filter(item => selected.has(item.key));
         if (items.length !== chargeKeys.length) {
           throw new BillingConflict('One or more charges were already invoiced or are no longer available.');
         }

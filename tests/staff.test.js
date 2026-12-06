@@ -353,7 +353,10 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.prescriptions.length, 1);
     assert.equal((await employeeBrowser.request(pharmacyUrl)).status, 403);
     assert.match((await pharmacist.request('/pharmacy?q=' + patientNumber)).body, /Sample Medicine/);
+    assert.equal((await admin.request('/medicines/' + medicineId, { ...product, price: '200.50', revision: '0', active: 'yes' })).status, 303);
+    assert.match((await legacyDoctor.request(consultPath)).body, /TZS 200\.50/);
     const pendingRx = await pharmacist.request(pharmacyUrl);
+    assert.match(pendingRx.body, /TZS 150\.25/);
     assert.doesNotMatch(pendingRx.body, /QA-OLD|Sample nursing observation/);
     const dispenseId = pendingRx.body.match(/name="dispenseId" value="([a-f\d]{24})"/)[1];
     const dispensing = { dispenseId, batchId: batchA._id, quantity: '3' };
@@ -418,7 +421,11 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.doesNotMatch(chargesPage.body, /Sample diagnosis|Corrected result|Sample instructions/);
     assert.equal((await legacyDoctor.request(chargesPath)).status, 403);
     const invoiceId = chargesPage.body.match(/name="invoiceId" value="([a-f\d]{24})"/)[1];
-    const billFields = { invoiceId, charges: ['service:' + serviceId, 'lab:' + orderId, 'medicine:' + prescriptionId] };
+    const dispensed = await stockMovements.find({ prescriptionId: new ObjectId(prescriptionId), type: 'dispense' }).toArray();
+    assert.equal(dispensed.length, 2);
+    assert.ok(dispensed.every(line => line.unitPriceMinor === 15025));
+    const billFields = { invoiceId, charges: ['service:' + serviceId, 'lab:' + orderId,
+      ...dispensed.map(line => 'dispense:' + line._id)] };
     const invoicePath = '/billing/invoices/' + invoiceId;
     const duplicateBills = await Promise.all([cashier.request(chargesPath, billFields), cashier.request(chargesPath, billFields)]);
     assert.ok(duplicateBills.every(response => response.location === invoicePath + '?notice=issued'));

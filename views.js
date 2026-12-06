@@ -797,18 +797,21 @@ function consultationPrescriptions(context, record, products, prescriptionId) {
     <h2>Prescriptions</h2>
     ${canOrder ? `<details class="lab-result-form">
       <summary>Prescribe medicine</summary>
-      <form method="post" action="/visits/${record._id}/prescriptions" class="form-grid prescription-form">
+      <form method="post" action="/visits/${record._id}/prescriptions" class="form-grid prescription-form" data-prescription-price>
         ${csrfField(context.csrf)}
         <input type="hidden" name="prescriptionId" value="${escape(prescriptionId)}">
+        <label class="wide">Find a medicine<input type="search" data-medicine-search placeholder="Name, generic name or brand"></label>
         <label class="wide">Medicine<select name="medicineId" required>
           <option value="">${products.length ? 'Select a medicine' : 'No active medicines available'}</option>
-          ${options(products, '', item => item.name + ' · ' + item.strength + ' · ' + item.dosageForm + ' (' + item.stockUnit + ')')}
+          ${products.map(item => `<option value="${item._id}" data-price-minor="${item.priceMinor}" data-search="${escape([item.genericName, item.brandName].join(' '))}">
+            ${escape(item.name + ' · ' + item.strength + ' · ' + item.dosageForm + ' · ' + item.stockUnit)} · TZS ${formatPrice(item.priceMinor)}</option>`).join('')}
         </select></label>
         <label>Dosage<input name="dosage" maxlength="100" required></label>
         <label>Frequency<input name="frequency" maxlength="100" required></label>
         <label>Duration<input name="duration" maxlength="100" required></label>
         <label>Quantity in stock units<input name="quantity" type="number" min="1" max="9999999" step="1" required></label>
         <label class="wide">Additional instructions (optional)<textarea name="instructions" rows="2" maxlength="500"></textarea></label>
+        <p class="wide">Prescribed subtotal <output data-medicine-subtotal aria-live="polite">TZS 0.00</output></p>
         <div class="form-actions wide"><button class="button primary" ${products.length ? '' : 'disabled'}>Issue prescription</button></div>
       </form>
     </details>` : ''}
@@ -820,7 +823,7 @@ function consultationPrescriptions(context, record, products, prescriptionId) {
   </section>`;
 }
 
-export function medicinePage(context, { rows, stock, q, page, hasNext, editing, values, error, notice }) {
+export function medicinePage(context, { rows, stock, q, page, hasNext, editing, today, values, error, notice }) {
   const manage = can(context.user, 'medicines.manage');
   const inventory = can(context.user, 'pharmacy.inventory');
   const balances = new Map(stock.map(item => [item._id.toString(), item]));
@@ -828,7 +831,7 @@ export function medicinePage(context, { rows, stock, q, page, hasNext, editing, 
     const { available = 0, expired = 0 } = balances.get(item._id.toString()) || {};
     return `<tr>
       <td><strong>${escape(item.name)}</strong><span class="cell-meta">${escape(item.strength)} · ${escape(item.dosageForm)}</span></td>
-      <td>${escape(item.code)}</td><td>${formatPrice(item.priceMinor)}</td>
+      <td>${escape(item.code)}</td><td>${item.currentPrice == null ? 'Scheduled' : formatPrice(item.currentPrice)}</td>
       <td>${available} ${escape(item.stockUnit)}
         ${item.active && available <= item.reorderLevel ? '<span class="cell-meta">Low stock</span>' : ''}
         ${expired ? `<span class="cell-meta">${expired} expired</span>` : ''}</td>
@@ -837,7 +840,7 @@ export function medicinePage(context, { rows, stock, q, page, hasNext, editing, 
         ${inventory ? `<a class="button compact secondary" href="/medicines/${item._id}/stock" aria-label="Stock for ${escape(item.name)}">Stock</a>` : ''}</td>
     </tr>`;
   }).join('');
-  const price = values.price ?? (values.priceMinor === undefined ? '' : formatPrice(values.priceMinor));
+  const price = values.price ?? (values.currentPrice == null ? '' : formatPrice(values.currentPrice));
   return layout({ ...context, title: 'Medicines', active: '/medicines', content: `
     ${titleBlock('Medicines', manage ? 'Maintain medicine details and selling prices.' : 'Review available stock and manage medicine batches.')}
     ${flash(notice, error)}
@@ -849,15 +852,22 @@ export function medicinePage(context, { rows, stock, q, page, hasNext, editing, 
           ${editing ? `<input type="hidden" name="revision" value="${escape(values.revision)}">` : ''}
           <label>Medicine name<input name="name" maxlength="120" value="${escape(values.name)}" required></label>
           <label>Medicine code<input name="code" minlength="2" maxlength="24" value="${escape(values.code)}" required></label>
+          <label>Generic name<input name="genericName" maxlength="120" value="${escape(values.genericName)}"></label>
+          <label>Brand name<input name="brandName" maxlength="120" value="${escape(values.brandName)}"></label>
+          <label>Category<input name="category" maxlength="100" value="${escape(values.category)}"></label>
+          <label>Description<textarea name="description" maxlength="600">${escape(values.description)}</textarea></label>
           <label>Strength<input name="strength" maxlength="60" value="${escape(values.strength)}" required></label>
           <label>Dosage form<input name="dosageForm" maxlength="60" value="${escape(values.dosageForm)}" required></label>
           <label>Stock unit<input name="stockUnit" maxlength="30" value="${escape(values.stockUnit)}" ${editing ? 'readonly' : 'required'}></label>
           <label>Selling price (TZS per stock unit)<input name="price" inputmode="decimal" maxlength="13" value="${escape(price)}" required></label>
+          <label>Price effective date (EAT)<input type="date" name="effectiveOn" min="${today}" value="${escape(values.effectiveOn || today)}" required></label>
           <label>Low-stock threshold<input name="reorder" type="number" min="0" max="9999999" value="${escape(values.reorder ?? values.reorderLevel ?? 0)}" required></label>
           ${editing ? `<label class="checkbox"><input name="active" type="checkbox" value="yes" ${values.active !== false ? 'checked' : ''}>Medicine active</label>` : ''}
           <div class="form-actions"><button class="button primary">Save medicine</button>
             ${editing ? '<a class="button secondary" href="/medicines">Cancel</a>' : ''}</div>
         </form>
+        ${values.priceHistory?.length ? `<h2>Price history</h2><ul>${[...values.priceHistory].reverse().map(entry =>
+          `<li>TZS ${formatPrice(entry.priceMinor)} from ${escape(entry.effectiveOn)} · ${escape(entry.actorName)}</li>`).join('')}</ul>` : ''}
       </section>` : ''}
       <section class="panel list-panel">
         <form class="search-form list-search" method="get" action="/medicines">
@@ -879,7 +889,9 @@ function pharmacyMovements(movements, unit, label) {
       <th scope="col">Quantity</th><th scope="col">Recorded by</th></tr></thead>
     <tbody>${movements.map(movement => `<tr>
       <td>${visitDateTime.format(new Date(movement.createdAt))} EAT</td>
-      <td>${movement.type === 'receipt' ? 'Received' : 'Dispensed'}${movement.reference ? `<span class="cell-meta">${escape(movement.reference)}</span>` : ''}</td>
+      <td>${movement.type === 'receipt' ? 'Received' : 'Dispensed'}${movement.reference ? `<span class="cell-meta">${escape(movement.reference)}</span>` : ''}
+        ${movement.supplier ? `<span class="cell-meta">${escape(movement.supplier)}</span>` : ''}
+        ${movement.purchasePriceMinor != null ? `<span class="cell-meta">Purchase: TZS ${formatPrice(movement.purchasePriceMinor)} per unit</span>` : ''}</td>
       <td>${escape(movement.batchNumber)}</td><td>${movement.quantity} ${escape(unit)}</td><td>${escape(movement.staffName)}</td>
     </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No stock movements recorded.</p>';
 }
@@ -900,14 +912,17 @@ export function stockPage(context, { medicine, batches, movements, page, today, 
           <label>Expiry date<input name="expiresOn" type="date" min="${today}" value="${escape(values.expiresOn)}" required></label>
           <label>Quantity (${escape(medicine.stockUnit)})<input name="quantity" type="number" min="1" max="9999999" step="1" value="${escape(values.quantity)}" required></label>
           <label>Delivery reference (optional)<input name="reference" maxlength="120" value="${escape(values.reference)}"></label>
+          <label>Supplier (optional)<input name="supplier" maxlength="120" value="${escape(values.supplier)}"></label>
+          <label>Purchase price (TZS per unit, optional)<input name="purchasePrice" inputmode="decimal" maxlength="13" value="${escape(values.purchasePrice)}"></label>
           <div><button class="button primary">Record receipt</button></div>
         </form>` : '<p>This medicine is inactive. Existing batches remain visible.</p>'}
       </section>
       <section class="panel list-panel patient-history">
         <h2>Medicine batches</h2>
         ${batches.length ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Medicine batches"><table>
-          <thead><tr><th scope="col">Batch</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th></tr></thead>
+          <thead><tr><th scope="col">Batch</th><th scope="col">Expires</th><th scope="col">Received</th><th scope="col">On hand</th><th scope="col">Status</th></tr></thead>
           <tbody>${batches.map(batch => `<tr><td>${escape(batch.batchNumber)}</td><td>${formatDate(batch.expiresOn)}</td>
+            <td>${batch.quantityReceived ?? '—'}</td>
             <td>${batch.quantity} ${escape(medicine.stockUnit)}</td><td>${batch.expiresOn < today ? '<span class="badge cancelled">Expired</span>' :
               batch.quantity > 0 ? '<span class="badge approved">Available</span>' : 'Out of stock'}</td></tr>`).join('')}</tbody></table></div>` :
           '<p class="empty">No batches recorded.</p>'}
@@ -960,6 +975,7 @@ export function prescriptionPage(context, { visit, prescription }, { batches, mo
       <h2>Prescription</h2>
       <div class="consultation-meta">${prescriptionBadge(prescription)}<span>${escape(prescription.strength)} · ${escape(prescription.dosageForm)}</span></div>
       ${prescriptionDirections(prescription)}
+      <p>Unit price at prescribing <strong>TZS ${formatPrice(prescription.priceMinor)}</strong></p>
       ${remaining > 0 ? `<form class="stack" action="/pharmacy/${visit._id}/${prescription._id}" method="post">
         ${csrfField(context.csrf)}
         <input type="hidden" name="dispenseId" value="${escape(dispenseId)}">
@@ -1068,7 +1084,7 @@ export function billingListPage(context, { rows, q, page, status, mode, hasNext 
 }
 
 export function billingVisitPage(context, { visit, charges, issued, error, invoiceId }) {
-  const groups = { service: 'Hospital services', lab: 'Laboratory tests', medicine: 'Prescribed medicines' };
+  const groups = { service: 'Hospital services', lab: 'Laboratory tests', dispense: 'Dispensed medicines' };
   return layout({ ...context, title: 'Visit charges', active: '/billing', content: `
     ${titleBlock('Visit charges', escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
       '<a class="button secondary" href="/billing?mode=visits">Back to visits</a>')}

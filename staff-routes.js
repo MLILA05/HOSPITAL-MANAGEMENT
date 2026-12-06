@@ -34,17 +34,21 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
         ['Registered patients', patients.countDocuments()],
         ['Active staff', staff.countDocuments({ active })],
         ['Active departments', departments.countDocuments({ active })],
-        ['Appointments today', appointments.countDocuments({ date, status: { $ne: 'cancelled' } })],
+        ['Appointments today', appointments.countDocuments({ date, status: { $in: ['pending','approved'] } })],
+        ['Patients waiting', appointments.countDocuments({ 'visit.status': 'waiting' })],
+        ['Active consultations', appointments.countDocuments({ 'visit.status': 'in_consultation' })],
       );
     } else if (can(user, 'appointments.manage')) {
       metrics.push(
         ['Pending requests', appointments.countDocuments({ status: 'pending', date: { $gte: date } })],
         ['Approved today', appointments.countDocuments({ date, status: 'approved' })],
+        ['Patients waiting', appointments.countDocuments({ 'visit.status': 'waiting' })],
       );
     } else if (can(user, 'appointments.assigned')) {
       metrics.push(
         ['My appointments today', appointments.countDocuments({ doctorId: user._id, date, status: 'approved' })],
         ['My upcoming appointments', appointments.countDocuments({ doctorId: user._id, date: { $gte: date }, status: 'approved' })],
+        ['My waiting patients', appointments.countDocuments({ doctorId: user._id, 'visit.status': 'waiting' })],
       );
     }
     const figures = await Promise.all(metrics.map(async ([label, count]) => [label, await count]));

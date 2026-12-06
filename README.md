@@ -39,4 +39,11 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 
 - Receptionists can find patients by name, telephone or patient number, edit demographics and open the appointment form from a profile.
 - The displayed patient number is derived from the stable MongoDB record ID, including for patients registered before this release.
-- Receptionists can see scheduling history. Doctors can open a profile while they have an approved appointment for that patient, and the profile shows only their own appointments. Clinical notes and encounter history are for the next clinical phase.
+- Receptionists can see appointment and visit history. Doctors can open profiles for patients assigned to them through an approved appointment or walk-in. The profile links doctors only to their own consultations.
+
+## Visits and consultations
+
+- Reception can check in an approved appointment on its scheduled date in East Africa Time, or register a walk-in from Visits or the patient profile.
+- The visit queue shows Waiting, In consultation and Closed. Reception can track the status. Only the assigned doctor can read or enter the consultation notes.
+- Save notes to keep a consultation in progress. Closing it requires symptoms, diagnosis and a treatment plan. Closed notes are read-only.
+- The visit is stored with its appointment in one MongoDB document. Walk-ins use the same storage without reserving a booking slot. This allows check-in and cancellation to compete atomically and leaves earlier bookings compatible. Each consultation has an edit revision so concurrent updates cannot silently overwrite notes.

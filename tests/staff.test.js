@@ -111,7 +111,7 @@ test('staff management, sign-in and role-based access', async () => {
     const profile = await employeeBrowser.request(registration.location);
     assert.match(profile.body, new RegExp(patientNumber));
     assert.match(profile.body, /Dar es Salaam/);
-    assert.match(profile.body, /No appointments to display/);
+    assert.match(profile.body, /No appointments or visits to display/);
     for (const q of [patientNumber, 'Sample', '0712 345']) {
       assert.match((await employeeBrowser.request('/patients?' + new URLSearchParams({ q }))).body, /Sample Patient/);
     }
@@ -157,6 +157,55 @@ test('staff management, sign-in and role-based access', async () => {
     assert.equal((await employeeBrowser.request(statusPath, { status: 'cancelled' })).location,
       '/appointments?notice=cancelled');
     assert.equal((await legacyDoctor.request(profilePath)).status, 404);
+    const walkIn = await employeeBrowser.request('/visits/new?patient=' + patientId);
+    const intake = walkIn.body.match(/name="intake" value="([a-f\d]{24})"/)[1];
+    const walkInData = { patientId, doctorId, intake, reason: 'Sample walk-in reason' };
+    assert.equal((await legacyDoctor.request('/visits', walkInData)).status, 403);
+    assert.equal((await admin.request('/visits')).status, 403);
+    const repeats = await Promise.all([
+      employeeBrowser.request('/visits', walkInData), employeeBrowser.request('/visits', walkInData),
+    ]);
+    assert.ok(repeats.every(response => response.location === '/visits?notice=walk-in'));
+    const { appointments } = await getDatabase();
+    assert.equal(await appointments.countDocuments({ kind: 'walk_in' }), 1);
+    assert.doesNotMatch((await employeeBrowser.request('/appointments')).body, /Sample walk-in reason/);
+    assert.match((await legacyDoctor.request('/visits?status=waiting')).body, /Open consultation/);
+    assert.match((await legacyDoctor.request(profilePath)).body, /Walk-in/);
+    const consultPath = '/visits/' + intake + '/consultation';
+    assert.equal((await employeeBrowser.request(consultPath)).status, 404);
+    assert.equal((await legacyDoctor.request(consultPath)).status, 200);
+    assert.equal((await legacyDoctor.request(consultPath, { action: 'close', revision: '0' })).status, 400);
+    const notes = { symptoms: 'Sample symptoms', findings: 'Sample findings', diagnosis: 'Sample diagnosis', treatmentPlan: 'Example plan' };
+    assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '0' })).location,
+      consultPath + '?notice=saved');
+    assert.match((await legacyDoctor.request('/visits?status=in_consultation')).body, /In consultation/);
+    assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '0' })).status, 409);
+    assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'close', revision: '1' })).location,
+      consultPath + '?notice=closed');
+    const closed = await legacyDoctor.request(consultPath);
+    assert.match(closed.body, /Sample diagnosis/);
+    assert.doesNotMatch(closed.body, /name="diagnosis"/);
+    assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '2' })).status, 409);
+    assert.doesNotMatch((await employeeBrowser.request('/visits?status=closed')).body, /Sample diagnosis/);
+    assert.doesNotMatch((await employeeBrowser.request(profilePath)).body, /Sample diagnosis/);
+
+    const original = await appointments.findOne({ reason: 'Test Appointment' });
+    const today = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const booked = {
+      patientId: original.patientId, doctorId, patientName: original.patientName,
+      doctorName: original.doctorName, status: 'approved',
+    };
+    const { insertedId: bookedToday } = await appointments.insertOne({ ...booked, date: today, time: '08:00', reason: 'Today appointment' });
+    const { insertedId: bookedLater } = await appointments.insertOne({ ...booked, date, time: '11:00', reason: 'Future appointment' });
+    assert.match((await employeeBrowser.request('/appointments')).body, /Check in/);
+    assert.equal((await employeeBrowser.request('/visits/check-in/' + bookedLater, {})).location, '/visits?notice=unavailable');
+    assert.equal((await legacyDoctor.request('/visits/check-in/' + bookedToday, {})).status, 403);
+    assert.equal((await employeeBrowser.request('/visits/check-in/' + bookedToday, {})).location, '/visits?notice=checked-in');
+    assert.equal((await employeeBrowser.request('/visits/check-in/' + bookedToday, {})).location, '/visits?notice=already-checked-in');
+    assert.equal((await employeeBrowser.request('/appointments/' + bookedToday + '/status', { status: 'cancelled' })).location,
+      '/appointments?notice=checked-in');
+    assert.equal((await legacyDoctor.request('/visits/' + bookedToday + '/consultation')).status, 200);
+
     assert.equal((await admin.request('/staff/' + employeeId, {
       ...employee, revision: '0', roles: ['receptionist'],
     })).location, '/staff?notice=updated');

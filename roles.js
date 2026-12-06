@@ -12,8 +12,8 @@ export const roles = Object.keys(roleNames);
 
 const grants = {
   admin: ['staff.manage', 'departments.manage', 'operations.summary'],
-  receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage'],
-  doctor: ['appointments.assigned', 'patients.assigned'],
+  receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage', 'visits.register'],
+  doctor: ['appointments.assigned', 'patients.assigned', 'consultations.record'],
   nurse: [],
   lab_technician: [],
   pharmacist: [],

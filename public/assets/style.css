@@ -122,3 +122,10 @@ legend { font-size: .92rem; font-weight: 650; }
 .demographics dt { font-size: .9rem; color: var(--muted); }
 .demographics dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .patient-history h2 { padding: 18px 20px 10px; margin: 0; }
+
+.visit-waiting { background: #fff0c9; color: #644b0c; }
+.visit-in_consultation { background: #e3effa; color: #254c6d; }
+.visit-closed { background: #dcf2e6; color: #17593b; }
+.consultation-meta { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.consultation-notes dt { font-weight: 700; margin-top: 12px; }
+.consultation-notes dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -76,13 +76,14 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
     const { patients, appointments } = await getDatabase();
     const viewDirectory = can(user, 'patients.directory');
     const assigned = can(user, 'patients.assigned');
-    const assignment = { patientId: _id, doctorId: user._id, status: 'approved' };
+    const assignment = { patientId: _id, doctorId: user._id, status: { $in: ['approved','walk_in'] } };
     const authorized = assigned && await appointments.findOne(assignment, { projection: { _id: 1 } });
     if (!viewDirectory && !authorized) return missing(req, res);
 
     const page = requestedPage(req.query.page);
     const criteria = viewDirectory ? { patientId: _id } : { patientId: _id, doctorId: user._id };
-    const projection = { date: 1, time: 1, doctorName: 1, doctorId: 1, status: 1, ...(authorized ? { reason: 1 } : {}) };
+    const projection = { date: 1, time: 1, doctorName: 1, doctorId: 1, status: 1, kind: 1,
+      'visit.status': 1, ...(authorized ? { reason: 1 } : {}) };
     const [patient, history] = await Promise.all([
       patients.findOne({ _id }, { projection: { name: 1, dateOfBirth: 1, sex: 1, phone: 1, address: 1 } }),
       appointments.find(criteria, { projection }).sort({ date: -1, time: -1, _id: -1 })

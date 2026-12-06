@@ -7,6 +7,7 @@ import { acceptablePassword, hashPassword, token, verifyPassword } from './auth.
 import { availableDoctors, can, userRoles } from './roles.js';
 import { registerStaffRoutes } from './staff-routes.js';
 import { registerPatientRoutes } from './patient-routes.js';
+import { registerVisitRoutes } from './visit-routes.js';
 import { patientSearch } from './patients.js';
 import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views.js';
 
@@ -57,7 +58,7 @@ app.use((req, res, next) => {
 app.use('/assets', express.static(fileURLToPath(new URL('./public/assets/', import.meta.url)), {
   index: false,
 }));
-app.use(express.urlencoded({ extended: false, limit: '12kb', parameterLimit: 20 }));
+app.use(express.urlencoded({ extended: false, limit: '128kb', parameterLimit: 20 }));
 
 let databasePromise;
 let staff, sessions, patients, appointments;
@@ -196,6 +197,7 @@ app.post('/account/password', signedIn, checkCsrf, async (req, res) => {
 registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, today });
 
 registerPatientRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
+registerVisitRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, eatNow });
 
 async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
   const query = field(req.query.patientSearch).slice(0, 120);
@@ -248,23 +250,24 @@ app.get('/appointments', signedIn, requirePermission('appointments.manage', 'app
   const status = statuses.includes(req.query.status) ? req.query.status : '';
   const requestedPage = Number(field(req.query.page, 8));
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 100000 ? requestedPage : 1;
-  const criteria = {};
+  const criteria = { kind: { $ne: 'walk_in' } };
   if (!can(req.context.user, 'appointments.manage')) criteria.doctorId = req.context.user._id;
   if (status) criteria.status = status;
   if (query) criteria.$or = [{ patientName: search(query) }, { doctorName: search(query) }, { date: search(query) }];
-  const items = await appointments.find(criteria).sort({ date: -1, time: -1, _id: -1 })
+  const items = await appointments.find(criteria, { projection: { 'visit.consultation': 0 } }).sort({ date: -1, time: -1, _id: -1 })
     .skip((page - 1) * 20).limit(21).toArray();
   const notices = new Map([
     ['submitted', 'Appointment request submitted.'], ['approved', 'Appointment approved.'],
     ['cancelled', 'Appointment cancelled.'], ['conflict', 'This doctor already has an approved appointment at that time.'],
     ['past', 'That appointment time has passed. Cancel the request and submit a new one if needed.'],
     ['stale', 'The appointment status changed. Review the current status and try again if needed.'],
+    ['checked-in', 'A checked-in appointment is managed from Visits.'],
   ]);
   const code = req.query.notice;
   const notice = notices.get(code);
   res.send(appointmentList(req.context, {
-    items: items.slice(0, 20), query, status, page, hasNext: items.length > 20 && page < 100000,
-    ...(['conflict', 'past', 'stale'].includes(code) ? { error: notice } : { notice }),
+    items: items.slice(0, 20), query, status, page, today: today(), hasNext: items.length > 20 && page < 100000,
+    ...(['conflict', 'past', 'stale', 'checked-in'].includes(code) ? { error: notice } : { notice }),
   }));
 });
 
@@ -274,14 +277,15 @@ app.post('/appointments/:id/status', signedIn, canManage, checkCsrf, async (req,
   if (!appointmentId || !['approved', 'cancelled'].includes(status)) {
     return reject(res, req.context, 400, 'Invalid request', 'Select a valid appointment and status.');
   }
-  const appointment = await appointments.findOne({ _id: appointmentId });
+  const appointment = await appointments.findOne({ _id: appointmentId, kind: { $ne: 'walk_in' } });
   if (!appointment) return reject(res, req.context, 404, 'Appointment not found', 'Open the appointment list and try again.');
+  if (appointment.visit) return res.redirect(303, '/appointments?notice=checked-in');
   if (status === 'approved' && !isFuture(appointment.date, appointment.time)) {
     return res.redirect(303, '/appointments?notice=past');
   }
   const allowed = status === 'approved' ? ['pending'] : ['pending', 'approved'];
   try {
-    const result = await appointments.updateOne({ _id: appointmentId, status: { $in: allowed } }, {
+    const result = await appointments.updateOne({ _id: appointmentId, status: { $in: allowed }, visit: { $exists: false } }, {
       $set: { status, updatedAt: new Date(), updatedBy: req.context.user._id },
     });
     res.redirect(303, '/appointments?notice=' + (result.modifiedCount ? status : 'stale'));

@@ -3,10 +3,12 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ObjectId } from 'mongodb';
 import { connectDatabase } from './database.js';
-import { token, verifyPassword } from './auth.js';
-import { appointmentList, errorPage, loginPage, newAppointmentPage, patientPage } from './views.js';
+import { acceptablePassword, hashPassword, token, verifyPassword } from './auth.js';
+import { availableDoctors, can, userRoles } from './roles.js';
+import { registerStaffRoutes } from './staff-routes.js';
+import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage, patientPage } from './views.js';
 
-const staffRoles = new Set(['admin', 'receptionist']);
+
 const statuses = ['pending', 'approved', 'cancelled'];
 const slotTimes = Array.from({ length: 20 }, (_, index) =>
   String(8 + Math.floor(index / 2)).padStart(2, '0') + ':' + (index % 2 ? '30' : '00'));
@@ -77,8 +79,10 @@ app.use(async (req, res, next) => {
   if (tokenPattern.test(raw)) {
     const session = await sessions.findOne({ _id: hash(raw), expiresAt: { $gt: new Date() } });
     if (session) {
-      const user = await staff.findOne({ _id: session.staffId }, { projection: { name: 1, role: 1 } });
-      if (user) req.context = { user, csrf: session.csrf, sessionId: session._id };
+      const user = await staff.findOne({ _id: session.staffId, active: { $ne: false } }, {
+        projection: { name: 1, role: 1, roles: 1, authVersion: 1, mustChangePassword: 1 },
+      });
+      if (userRoles(user).length && (user.authVersion ?? 0) === (session.authVersion ?? 0)) req.context = { user, csrf: session.csrf, sessionId: session._id };
     }
   }
   next();
@@ -90,15 +94,22 @@ function reject(res, context, status, title, description) {
 
 function signedIn(req, res, next) {
   if (!req.context.user) return res.redirect(303, '/login');
-  next();
-}
-
-function canManage(req, res, next) {
-  if (!staffRoles.has(req.context.user.role)) {
-    return reject(res, req.context, 403, 'Access denied', 'Your account cannot make this change.');
+  if (req.context.user.mustChangePassword && !['/account/password', '/logout'].includes(req.path)) {
+    return res.redirect(303, '/account/password');
   }
   next();
 }
+
+function requirePermission(...permissions) {
+  return (req, res, next) => {
+    if (!permissions.some(permission => can(req.context.user, permission))) {
+      return reject(res, req.context, 403, 'Access denied', 'Your account does not have access to this page or action.');
+    }
+    next();
+  };
+}
+
+const canManage = requirePermission('appointments.manage');
 
 function checkCsrf(req, res, next) {
   if (!sameToken(field(req.body?.csrf, 64), req.context.csrf || '')) {
@@ -107,12 +118,12 @@ function checkCsrf(req, res, next) {
   next();
 }
 
-app.get('/', (req, res) => res.redirect(303, req.context.user ? '/appointments' : '/login'));
+app.get('/', (req, res) => res.redirect(303, req.context.user ? '/dashboard' : '/login'));
 app.get('/login', (req, res) => {
-  if (req.context.user) return res.redirect(303, '/appointments');
+  if (req.context.user) return res.redirect(303, '/dashboard');
   const csrf = token();
   res.cookie('hms_login', csrf, { ...cookieOptions, maxAge: sessionDuration });
-  res.send(loginPage({ csrf }));
+  res.send(loginPage({ csrf, message: req.query.password === 'changed' ? 'Password changed. Sign in with your new password.' : '' }));
 });
 
 app.post('/login', async (req, res) => {
@@ -137,16 +148,16 @@ app.post('/login', async (req, res) => {
   attempt.count += 1;
   attempts.set(key, attempt);
   const user = await staff.findOne({ username });
-  if (!await verifyPassword(password, user?.passwordHash)) {
+  if (!await verifyPassword(password, user?.passwordHash) || user?.active === false || !userRoles(user).length) {
     return res.status(401).send(loginPage({ csrf, username, error: 'The username or password is incorrect.' }));
   }
   attempts.delete(key);
   const raw = token();
-  await sessions.insertOne({ _id: hash(raw), staffId: user._id, csrf: token(), expiresAt: new Date(now + sessionDuration) });
+  await sessions.insertOne({ _id: hash(raw), staffId: user._id, authVersion: user.authVersion ?? 0, csrf: token(), expiresAt: new Date(now + sessionDuration) });
   if (req.context.sessionId) await sessions.deleteOne({ _id: req.context.sessionId });
   res.clearCookie('hms_login', cookieOptions);
   res.cookie('hms_session', raw, { ...cookieOptions, maxAge: sessionDuration });
-  res.redirect(303, '/appointments');
+  res.redirect(303, user.mustChangePassword ? '/account/password' : '/dashboard');
 });
 
 app.post('/logout', signedIn, checkCsrf, async (req, res) => {
@@ -155,11 +166,39 @@ app.post('/logout', signedIn, checkCsrf, async (req, res) => {
   res.redirect(303, '/login');
 });
 
-app.get('/patients/new', signedIn, canManage, (req, res) => {
+app.get('/account/password', signedIn, (req, res) => res.send(passwordPage(req.context)));
+
+app.post('/account/password', signedIn, checkCsrf, async (req, res) => {
+  const fail = error => res.status(400).send(passwordPage(req.context, error));
+  const current = req.body.currentPassword;
+  const password = req.body.newPassword;
+  if (typeof current !== 'string' || current.length > 128 || !acceptablePassword(password) ||
+      password !== req.body.confirmPassword || password === current) {
+    return fail('Enter your current password and a different new password. Confirm the new password before continuing.');
+  }
+  const employee = await staff.findOne({ _id: req.context.user._id });
+  if (!employee || !await verifyPassword(current, employee.passwordHash)) return fail('The current password is incorrect.');
+  const result = await staff.updateOne({
+    _id: employee._id, active: { $ne: false }, passwordHash: employee.passwordHash,
+    authVersion: employee.authVersion ?? { $exists: false },
+  }, {
+    $set: { passwordHash: await hashPassword(password), mustChangePassword: false, updatedAt: new Date() },
+    $inc: { authVersion: 1 },
+  });
+  if (!result.modifiedCount) return fail('Your account changed. Sign in and try again.');
+  await sessions.deleteOne({ _id: req.context.sessionId });
+  res.clearCookie('hms_session', cookieOptions);
+  res.redirect(303, '/login?password=changed');
+});
+
+registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, today });
+
+const canRegister = requirePermission('patients.register');
+app.get('/patients/new', signedIn, canRegister, (req, res) => {
   res.send(patientPage(req.context, { today: today() }));
 });
 
-app.post('/patients', signedIn, canManage, checkCsrf, async (req, res) => {
+app.post('/patients', signedIn, canRegister, checkCsrf, async (req, res) => {
   const values = {
     name: field(req.body.name), dateOfBirth: field(req.body.dateOfBirth, 10), phone: field(req.body.phone, 25),
   };
@@ -182,7 +221,7 @@ async function renderAppointmentForm(req, res, { values = {}, error, message, st
   const [matches, selected, doctors] = await Promise.all([
     patients.find(criteria).sort({ _id: -1 }).limit(30).toArray(),
     selectedId ? patients.findOne({ _id: selectedId }) : null,
-    staff.find({ role: 'doctor' }, { projection: { name: 1 } }).sort({ name: 1 }).toArray(),
+    staff.find(availableDoctors(), { projection: { name: 1 } }).sort({ name: 1 }).toArray(),
   ]);
   if (selected && !matches.some(patient => patient._id.equals(selected._id))) matches.unshift(selected);
   res.status(status).send(newAppointmentPage(req.context, {
@@ -209,7 +248,7 @@ app.post('/appointments', signedIn, canManage, checkCsrf, async (req, res) => {
     return fail('Select a patient, a doctor and a future appointment time, then enter the reason for the visit.');
   }
   const [patient, doctor] = await Promise.all([
-    patients.findOne({ _id: patientId }), staff.findOne({ _id: doctorId, role: 'doctor' }),
+    patients.findOne({ _id: patientId }), staff.findOne({ _id: doctorId, ...availableDoctors() }),
   ]);
   if (!patient || !doctor) return fail('Select a registered patient and an available doctor account.');
   await appointments.insertOne({
@@ -219,13 +258,13 @@ app.post('/appointments', signedIn, canManage, checkCsrf, async (req, res) => {
   res.redirect(303, '/appointments?notice=submitted');
 });
 
-app.get('/appointments', signedIn, async (req, res) => {
+app.get('/appointments', signedIn, requirePermission('appointments.manage', 'appointments.assigned'), async (req, res) => {
   const query = field(req.query.q).slice(0, 120);
   const status = statuses.includes(req.query.status) ? req.query.status : '';
   const requestedPage = Number(field(req.query.page, 8));
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 100000 ? requestedPage : 1;
   const criteria = {};
-  if (req.context.user.role === 'doctor') criteria.doctorId = req.context.user._id;
+  if (!can(req.context.user, 'appointments.manage')) criteria.doctorId = req.context.user._id;
   if (status) criteria.status = status;
   if (query) criteria.$or = [{ patientName: search(query) }, { doctorName: search(query) }, { date: search(query) }];
   const items = await appointments.find(criteria).sort({ date: -1, time: -1, _id: -1 })

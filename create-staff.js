@@ -1,5 +1,5 @@
 import { connectDatabase, roles } from './database.js';
-import { hashPassword } from './auth.js';
+import { acceptablePassword, hashPassword } from './auth.js';
 
 const [, , role, rawUsername, ...nameParts] = process.argv;
 const username = rawUsername?.trim().toLowerCase();
@@ -34,15 +34,15 @@ async function readPassword() {
 
 try {
   if (!roles.includes(role) || !/^[a-z0-9._-]{3,40}$/.test(username || '') || !name || name.length > 100) {
-    throw new Error('Usage: npm run staff:create -- <admin|receptionist|doctor> <username> "Full name"');
+    throw new Error('Usage: npm run staff:create -- <role> <username> "Full name"');
   }
   const password = await readPassword();
-  if (password.length < 12 || password.length > 128) {
-    throw new Error('Use a password between 12 and 128 characters.');
+  if (!acceptablePassword(password)) {
+    throw new Error('Use a password of at least 12 characters and at most 72 UTF-8 bytes.');
   }
   const { client, staff } = await connectDatabase();
   try {
-    await staff.insertOne({ username, name, role, passwordHash: await hashPassword(password) });
+    await staff.insertOne({ username, name, roles: [role], active: true, authVersion: 0, createdAt: new Date(), passwordHash: await hashPassword(password) });
     console.log('Created staff account for ' + username);
   } finally {
     await client.close();

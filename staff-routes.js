@@ -1,0 +1,207 @@
+import { ObjectId } from 'mongodb';
+import { acceptablePassword, hashPassword } from './auth.js';
+import { can, roles, userRoles } from './roles.js';
+import { dashboardPage, departmentsPage, staffPage } from './views.js';
+
+const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
+const objectId = value => /^[a-f0-9]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
+const active = { $ne: false };
+const managed = { role: { $ne: 'admin' }, roles: { $ne: 'admin' } };
+
+function selectedRoles(raw) {
+  const selected = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : [];
+  return [...new Set(selected)];
+}
+
+function pageOptions(raw) {
+  const page = Number(raw);
+  return Number.isSafeInteger(page) && page >= 1 && page <= 100000 ? page : 1;
+}
+
+const pageSize = 20;
+
+export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, today }) {
+  const manageStaff = requirePermission('staff.manage');
+  const manageDepartments = requirePermission('departments.manage');
+
+  app.get('/dashboard', signedIn, async (req, res) => {
+    const { staff, departments, patients, appointments } = await getDatabase();
+    const { user } = req.context;
+    const date = today();
+    const metrics = [];
+    if (can(user, 'operations.summary')) {
+      metrics.push(
+        ['Registered patients', patients.countDocuments()],
+        ['Active staff', staff.countDocuments({ active })],
+        ['Active departments', departments.countDocuments({ active })],
+        ['Appointments today', appointments.countDocuments({ date, status: { $ne: 'cancelled' } })],
+      );
+    } else if (can(user, 'appointments.manage')) {
+      metrics.push(
+        ['Pending requests', appointments.countDocuments({ status: 'pending', date: { $gte: date } })],
+        ['Approved today', appointments.countDocuments({ date, status: 'approved' })],
+      );
+    } else if (can(user, 'appointments.assigned')) {
+      metrics.push(
+        ['My appointments today', appointments.countDocuments({ doctorId: user._id, date, status: 'approved' })],
+        ['My upcoming appointments', appointments.countDocuments({ doctorId: user._id, date: { $gte: date }, status: 'approved' })],
+      );
+    }
+    const figures = await Promise.all(metrics.map(async ([label, count]) => [label, await count]));
+    res.send(dashboardPage(req.context, figures));
+  });
+
+  async function renderStaff(req, res, { values = {}, error, status = 200, editing } = {}) {
+    const { staff, departments } = await getDatabase();
+    const page = pageOptions(req.query.page);
+    const q = text(req.query.q, 100).slice(0, 100);
+    const regex = q ? new RegExp(RegExp.escape(q), 'i') : null;
+    const criteria = regex ? { $or: [{ name: regex }, { username: regex }] } : {};
+    const [rows, units] = await Promise.all([
+      staff.find(criteria, { projection: { passwordHash: 0, authVersion: 0 } })
+        .sort({ name: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray(),
+      departments.find({}, { projection: { name: 1, active: 1 } }).sort({ name: 1 }).toArray(),
+    ]);
+    const message = { created: 'Staff account created.', updated: 'Staff account updated.' }[req.query.notice];
+    res.status(status).send(staffPage(req.context, {
+      rows: rows.slice(0, pageSize), units, message: typeof message === 'string' ? message : '',
+      page, hasNext: rows.length > pageSize && page < 100000, q, values, error, editing,
+    }));
+  }
+
+  app.get('/staff', signedIn, manageStaff, (req, res) => renderStaff(req, res));
+
+  app.post('/staff', signedIn, manageStaff, checkCsrf, async (req, res) => {
+    const { staff, departments } = await getDatabase();
+    const values = {
+      username: text(req.body.username, 40).toLowerCase(), name: text(req.body.name, 100),
+      roles: selectedRoles(req.body.roles), departmentId: text(req.body.departmentId, 24),
+    };
+    const departmentId = objectId(values.departmentId);
+    const password = req.body.password;
+    const fail = error => renderStaff(req, res, { values, error, status: 400 });
+    if (!values.name || values.name.length > 100 || !/^[a-z0-9._-]{3,40}$/.test(values.username) ||
+        !acceptablePassword(password) || !values.roles.length ||
+        values.roles.some(role => role === 'admin' || !roles.includes(role))) {
+      return fail('Enter a name, a valid username, at least one role and a password of at least 12 characters and at most 72 UTF-8 bytes.');
+    }
+    if (!departmentId || !await departments.findOne({ _id: departmentId, active })) {
+      return fail('Select an active department.');
+    }
+    try {
+      await staff.insertOne({
+        ...values, departmentId, active: true, mustChangePassword: true, authVersion: 0, recordVersion: 0, createdAt: new Date(),
+        createdBy: req.context.user._id, passwordHash: await hashPassword(password),
+      });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      return fail('That username is already in use.');
+    }
+    res.redirect(303, '/staff?notice=created');
+  });
+
+  app.get('/staff/:id/edit', signedIn, manageStaff, async (req, res) => {
+    const { staff } = await getDatabase();
+    const employeeId = objectId(req.params.id);
+    const employee = employeeId && await staff.findOne({ _id: employeeId, ...managed }, { projection: { passwordHash: 0 } });
+    if (!employee) return renderStaff(req, res, { error: 'That staff account cannot be edited here.', status: 404 });
+    return renderStaff(req, res, {
+      editing: employeeId,
+      values: { ...employee, roles: userRoles(employee), departmentId: employee.departmentId?.toString() },
+    });
+  });
+
+  app.post('/staff/:id', signedIn, manageStaff, checkCsrf, async (req, res) => {
+    const { staff, departments } = await getDatabase();
+    const employeeId = objectId(req.params.id);
+    const employee = employeeId && await staff.findOne({ _id: employeeId, ...managed });
+    if (!employee) return renderStaff(req, res, { error: 'That staff account cannot be edited here.', status: 404 });
+    const revision = text(req.body.revision, 15);
+    const values = {
+      name: text(req.body.name, 100), roles: selectedRoles(req.body.roles),
+      departmentId: text(req.body.departmentId, 24), active: req.body.active === 'yes',
+      recordVersion: employee.recordVersion, username: employee.username,
+    };
+    const fail = (error, status = 400) => renderStaff(req, res, { values, editing: employeeId, error, status });
+    if (revision !== String(employee.recordVersion ?? 0)) {
+      return renderStaff(req, res, { error: 'This account changed. Open it again to review the latest details.', status: 409 });
+    }
+    const departmentId = objectId(values.departmentId);
+    const existingDepartment = employee.departmentId?.toString();
+    if ((!departmentId && (values.departmentId || existingDepartment)) ||
+        (departmentId && values.departmentId !== existingDepartment &&
+          !await departments.findOne({ _id: departmentId, active }))) {
+      return fail('Select an active department.');
+    }
+    if (!values.name || values.name.length > 100 || !values.roles.length ||
+        values.roles.some(role => role === 'admin' || !roles.includes(role))) {
+      return fail('Enter a name and select at least one staff role.');
+    }
+    const accessChanged = values.active !== (employee.active !== false) ||
+      [...values.roles].sort().join() !== userRoles(employee).sort().join();
+    const result = await staff.updateOne({
+      _id: employeeId, ...managed, recordVersion: employee.recordVersion ?? { $exists: false },
+    }, {
+      $set: { name: values.name, roles: values.roles, active: values.active, departmentId,
+        updatedAt: new Date(), updatedBy: req.context.user._id },
+      $unset: { role: '' },
+      $inc: { recordVersion: 1, ...(accessChanged ? { authVersion: 1 } : {}) },
+    });
+    if (!result.modifiedCount) {
+      return renderStaff(req, res, { error: 'This account changed. Open it again to review the latest details.', status: 409 });
+    }
+    res.redirect(303, '/staff?notice=updated');
+  });
+
+  async function renderDepartments(req, res, { values = {}, editing, error, status = 200 } = {}) {
+    const { departments } = await getDatabase();
+    const page = pageOptions(req.query.page);
+    const rows = await departments.find().sort({ name: 1, _id: 1 })
+      .skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
+    res.status(status).send(departmentsPage(req.context, {
+      rows: rows.slice(0, pageSize), page, hasNext: rows.length > pageSize && page < 100000,
+      message: req.query.notice === 'saved' ? 'Department saved.' : '', values, editing, error,
+    }));
+  }
+
+  app.get('/departments', signedIn, manageDepartments, (req, res) => renderDepartments(req, res));
+
+  app.get('/departments/:id/edit', signedIn, manageDepartments, async (req, res) => {
+    const { departments } = await getDatabase();
+    const departmentId = objectId(req.params.id);
+    const department = departmentId && await departments.findOne({ _id: departmentId });
+    if (!department) return renderDepartments(req, res, { error: 'Department not found.', status: 404 });
+    return renderDepartments(req, res, { values: department, editing: departmentId });
+  });
+
+  async function saveDepartment(req, res) {
+    const { departments } = await getDatabase();
+    const editing = req.params.id ? objectId(req.params.id) : null;
+    if (req.params.id && !editing) return renderDepartments(req, res, { error: 'Department not found.', status: 404 });
+    const values = {
+      name: text(req.body.name, 100), code: text(req.body.code, 20).toUpperCase(),
+      active: editing ? req.body.active === 'yes' : true,
+    };
+    if (!values.name || values.name.length > 100 || !/^[A-Z0-9_-]{2,20}$/.test(values.code)) {
+      return renderDepartments(req, res, {
+        values, editing, error: 'Enter a department name and a code of 2 to 20 letters, digits, hyphens or underscores.', status: 400,
+      });
+    }
+    const data = { ...values, nameKey: values.name.toLowerCase(), updatedAt: new Date(), updatedBy: req.context.user._id };
+    try {
+      if (editing) {
+        const result = await departments.updateOne({ _id: editing }, { $set: data });
+        if (!result.matchedCount) return renderDepartments(req, res, { error: 'Department not found.', status: 404 });
+      } else {
+        await departments.insertOne({ ...data, createdAt: data.updatedAt, createdBy: data.updatedBy });
+      }
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      return renderDepartments(req, res, { values, editing, error: 'The department code or name is already in use.', status: 409 });
+    }
+    res.redirect(303, '/departments?notice=saved');
+  }
+
+  app.post('/departments', signedIn, manageDepartments, checkCsrf, saveDepartment);
+  app.post('/departments/:id', signedIn, manageDepartments, checkCsrf, saveDepartment);
+}

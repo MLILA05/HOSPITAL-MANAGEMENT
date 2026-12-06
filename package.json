@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env start.js",
-    "staff:create": "node --env-file-if-exists=.env create-staff.js"
+    "staff:create": "node --env-file-if-exists=.env create-staff.js",
+    "test": "node --test"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "express": "^5.2.1",
     "mongodb": "^7.0.0"
   },

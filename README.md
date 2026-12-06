@@ -6,20 +6,31 @@ A staff web application for registering patients and managing appointment reques
 
 1. Install Node.js 24 or later and start MongoDB. The default connection is mongodb://127.0.0.1:27017.
 2. Run npm install in this folder. To use a different MongoDB server, copy .env.example to .env and set MONGODB_URI. You can also set the database name, host and port in that file.
-3. Create staff accounts. Each command prompts for a password of at least 12 characters. Use different passwords for each account.
+3. Create the first administrator. The command prompts for a password of at least 12 characters and at most 72 UTF-8 bytes.
 
    ```powershell
    npm run staff:create -- admin admin "System Administrator"
-   npm run staff:create -- receptionist reception "Hospital Reception"
-   npm run staff:create -- doctor doctor1 "Doctor One"
    ```
 
-4. Run npm start and open http://127.0.0.1:3000.
+4. Run npm start and open http://127.0.0.1:3000. Sign in as the administrator and add a department, then create individual accounts under Staff.
+
+## Staff access
+
+- Administrators manage departments and staff and view operational totals. Administrator accounts are provisioned through the operator command. An administrator role by itself does not grant permission to register patients or manage appointments.
+- A staff account can have more than one operational role. New staff created through the website must replace their initial password before continuing. Deactivation or a role change invalidates existing sessions.
+- Nurse, laboratory technician, pharmacist and cashier accounts can sign in to their dashboards. Their department workflows are for later phases.
+- Existing accounts continue to work with their current passwords. Passwords created or changed in this release use bcrypt.
 
 ## Appointment workflow
 
-- Administrators and receptionists register patients, submit requests, search the appointment list, and approve or cancel requests.
+- Receptionists register patients, submit requests, search the appointment list, and approve or cancel requests.
 - Doctors sign in and see only their own appointment requests and appointments.
 - Appointments use 30-minute slots from 08:00 to 17:30 East Africa Time. Approval reserves the slot for the selected doctor. Two requests can be pending for the same slot, but only one can be approved. Cancelling the approved appointment releases the slot.
 
 The default server binds to the local computer. Before use on a hospital network, configure authenticated MongoDB access, HTTPS and SECURE_COOKIES=true.
+
+## Testing
+
+Run npm test with a local MongoDB server. Set HMS_TEST_MONGODB_URI to use a different test server. The integration test creates and removes its own temporary database with sample accounts and patients.
+
+The Vercel deployment uses MongoDB for live testing. Use sample data. The PostgreSQL foundation in foundation/ is reserved for a future migration.

@@ -1,9 +1,11 @@
+import { can, roleNames, roles, userRoles } from './roles.js';
+
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]));
 
 const csrfField = csrf => '<input type="hidden" name="csrf" value="' + escape(csrf) + '">';
-const roleName = role => ({ admin: 'Administrator', receptionist: 'Receptionist', doctor: 'Doctor' })[role];
+const roleLabel = user => userRoles(user).map(role => roleNames[role]).join(', ');
 const flash = (message, error) => error || message
   ? '<p class="notice ' + (error ? 'error" role="alert">' : 'success" role="status">') + escape(error || message) + '</p>'
   : '';
@@ -14,11 +16,15 @@ function navLink(path, label, active) {
 
 function layout({ title, active, user, csrf, content }) {
   const nav = user ? `
-    <nav aria-label="Main navigation">
-      ${navLink('/appointments', 'Appointments', active)}
-      ${user.role !== 'doctor' ? navLink('/patients/new', 'Register patient', active) : ''}
-    </nav>
-    <div class="account"><div><strong>${escape(user.name)}</strong><span>${roleName(user.role)}</span></div>
+    ${user.mustChangePassword ? '' : `<nav aria-label="Main navigation">
+      ${navLink('/dashboard', 'Dashboard', active)}
+      ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
+      ${can(user, 'patients.register') ? navLink('/patients/new', 'Register patient', active) : ''}
+      ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
+      ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
+      ${navLink('/account/password', 'Password', active)}
+    </nav>`}
+    <div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
       <form method="post" action="/logout">${csrfField(csrf)}<button class="button secondary">Sign out</button></form>
     </div>` : '';
   return `<!doctype html>
@@ -37,16 +43,34 @@ function layout({ title, active, user, csrf, content }) {
 const titleBlock = (title, description, action = '') => `
   <div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
 
-export function loginPage({ username = '', error, csrf }) {
+export function loginPage({ username = '', error, csrf, message }) {
   return layout({ title: 'Staff sign in', content: `
     <section class="panel login-panel">
-      <h1>Staff sign in</h1><p>Sign in to manage patient records and appointments.</p>
-      ${flash(null, error)}
+      <h1>Staff sign in</h1><p>Sign in with your individual hospital staff account.</p>
+      ${flash(message, error)}
       <form class="stack" method="post" action="/login">
         ${csrfField(csrf)}
         <label>Username<input name="username" value="${escape(username)}" autocomplete="username" required maxlength="40"></label>
         <label>Password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
         <button class="button primary">Sign in</button>
+      </form>
+    </section>` });
+}
+
+export function passwordPage(context, error) {
+  return layout({ ...context, title: 'Change password', active: '/account/password', content: `
+    ${titleBlock('Change password', context.user.mustChangePassword
+      ? 'Choose your own password before opening your dashboard.'
+      : 'After changing your password, sign in again with the new one.')}
+    <section class="panel form-panel">
+      ${flash(null, error)}
+      <form method="post" action="/account/password" class="stack">
+        ${csrfField(context.csrf)}
+        <label>Current password<input type="password" name="currentPassword" autocomplete="current-password" maxlength="128" required></label>
+        <label>New password<input type="password" name="newPassword" autocomplete="new-password" minlength="12" maxlength="72" required>
+          <span class="field-help">Use at least 12 characters and at most 72 UTF-8 bytes.</span></label>
+        <label>Confirm new password<input type="password" name="confirmPassword" autocomplete="new-password" minlength="12" maxlength="72" required></label>
+        <div><button class="button primary">Save password</button></div>
       </form>
     </section>` });
 }
@@ -99,7 +123,7 @@ const dateFormat = new Intl.DateTimeFormat('en-GB', {
 });
 
 function appointmentActions(item, context) {
-  if (context.user.role === 'doctor' || item.status === 'cancelled') return '';
+  if (!can(context.user, 'appointments.manage') || item.status === 'cancelled') return '';
   return `<form class="row-actions" action="/appointments/${item._id}/status" method="post">
     ${csrfField(context.csrf)}
     ${item.status === 'pending' ? '<button class="button compact secondary" name="status" value="approved">Approve</button>' : ''}
@@ -110,7 +134,7 @@ function appointmentActions(item, context) {
 export function appointmentList(context, { items, query, status, page, hasNext, notice, error }) {
   const pageUrl = target => '/appointments?' + new URLSearchParams({ q: query, status, page: target });
   const labels = { pending: 'Pending', approved: 'Approved', cancelled: 'Cancelled' };
-  const editable = context.user.role !== 'doctor';
+  const editable = can(context.user, 'appointments.manage');
   const rows = items.map(item => `<tr>
     <td><strong>${escape(item.patientName)}</strong></td>
     <td>${escape(item.doctorName)}</td>
@@ -144,4 +168,127 @@ export function errorPage(context, title, description) {
   return layout({ ...context, title, content: `<section class="panel form-panel error-panel">
     <h1>${escape(title)}</h1><p>${escape(description)}</p><a class="button secondary" href="/">Return to the system</a>
   </section>` });
+}
+
+export function dashboardPage(context, metrics) {
+  const { user } = context;
+  const actions = [
+    ['staff.manage', '/staff', 'Manage staff'],
+    ['departments.manage', '/departments', 'Manage departments'],
+    ['patients.register', '/patients/new', 'Register patient'],
+    ['appointments.manage', '/appointments/new', 'New appointment'],
+  ].filter(([permission]) => can(user, permission));
+  if (can(user, 'appointments.manage') || can(user, 'appointments.assigned')) {
+    actions.push(['', '/appointments', 'View appointments']);
+  }
+  const upcoming = {
+    nurse: 'Nursing and vital signs',
+    lab_technician: 'Laboratory orders and results',
+    pharmacist: 'Prescriptions and pharmacy stock',
+    cashier: 'Invoices and payments',
+  };
+  const pending = userRoles(user).map(role => upcoming[role]).filter(Boolean);
+  return layout({ ...context, title: 'Dashboard', active: '/dashboard', content: `
+    ${titleBlock(roleLabel(user), 'Signed in as ' + escape(user.name) + '.')}
+    ${metrics.length ? `<dl class="metrics" aria-label="Dashboard totals">
+      ${metrics.map(([label, value]) => `<div class="panel metric"><dt>${escape(label)}</dt><dd>${value}</dd></div>`).join('')}
+    </dl>` : ''}
+    <section class="panel form-panel">
+      ${actions.length ? `<h2>Available actions</h2><div class="dashboard-actions">${actions.map(([, url, label]) =>
+        `<a class="button secondary" href="${url}">${label}</a>`).join('')}</div>` : ''}
+      ${pending.length ? `<p>${pending.join(', ')} ${pending.length === 1 ? 'will be available in a later release.' : 'will be available in later releases.'}</p>` : ''}
+    </section>` });
+}
+
+function pageLinks(path, page, hasNext, query = '') {
+  if (page === 1 && !hasNext) return '';
+  const to = number => escape(path + '?' + new URLSearchParams({ page: number, ...(query ? { q: query } : {}) }));
+  return `<nav class="pagination" aria-label="Result pages">
+    ${page > 1 ? `<a class="button secondary" href="${to(page - 1)}">Previous</a>` : ''}
+    <span>Page ${page}</span>
+    ${hasNext ? `<a class="button secondary" href="${to(page + 1)}">Next</a>` : ''}
+  </nav>`;
+}
+
+const accountStatus = active => active === false
+  ? '<span class="badge cancelled">Inactive</span>' : '<span class="badge approved">Active</span>';
+
+export function staffPage(context, { rows, units, page, hasNext, q, values, error, message, editing }) {
+  const selected = new Set(values.roles ?? []);
+  const unitNames = new Map(units.map(unit => [unit._id.toString(), unit.name]));
+  const eligible = units.filter(unit => unit.active !== false || unit._id.toString() === values.departmentId);
+  const staffRows = rows.map(user => `<tr>
+    <td><strong>${escape(user.name)}</strong><span class="cell-meta">${escape(user.username)}</span></td>
+    <td>${escape(roleLabel(user))}</td>
+    <td>${escape(unitNames.get(user.departmentId?.toString()) || 'Unassigned')}</td>
+    <td>${accountStatus(user.active)}</td>
+    <td>${userRoles(user).includes('admin') ? 'Operator managed' :
+      `<a class="button secondary compact" href="/staff/${user._id}/edit" aria-label="Edit ${escape(user.name)}">Edit</a>`}</td>
+  </tr>`).join('');
+
+  return layout({ ...context, title: 'Staff', active: '/staff', content: `
+    ${titleBlock('Staff', 'Create individual accounts and manage each staff member’s access.')}
+    ${flash(message, error)}
+    <div class="management-grid">
+      <section class="panel form-panel">
+        <h2>${editing ? 'Edit staff account' : 'Create staff account'}</h2>
+        ${!editing && !eligible.length ? '<p>Create an active department before adding staff.</p>' : ''}
+        <form class="stack" action="/staff${editing ? '/' + editing : ''}" method="post">
+          ${csrfField(context.csrf)}
+          ${editing ? `<input type="hidden" name="revision" value="${escape(values.recordVersion ?? 0)}">` : ''}
+          <label>Full name<input name="name" value="${escape(values.name)}" maxlength="100" required></label>
+          <label>Username<input ${editing ? 'readonly' : 'name="username" required'} value="${escape(values.username)}" autocomplete="off" minlength="3" maxlength="40"></label>
+          ${editing ? '' : '<label>Initial password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="72"><span class="field-help">Use at least 12 characters and at most 72 UTF-8 bytes.</span></label>'}
+          <label>Department<select name="departmentId" ${(!editing || values.departmentId) ? 'required' : ''}>
+            <option value="">${editing && !values.departmentId ? 'Unassigned' : 'Select a department'}</option>
+            ${options(eligible, values.departmentId, unit => unit.name + (unit.active === false ? ' (inactive)' : ''))}
+          </select></label>
+          <fieldset><legend>Roles</legend><div class="choices">
+            ${roles.filter(role => role !== 'admin').map(role => `<label><input type="checkbox" name="roles" value="${role}" ${selected.has(role) ? 'checked' : ''}>${roleNames[role]}</label>`).join('')}
+          </div></fieldset>
+          ${editing ? `<label class="checkbox"><input type="checkbox" name="active" value="yes" ${values.active !== false ? 'checked' : ''}> Account active</label>` : ''}
+          <div class="form-actions"><button class="button primary" ${!editing && !eligible.length ? 'disabled' : ''}>${editing ? 'Save changes' : 'Create account'}</button>
+            ${editing ? '<a class="button secondary" href="/staff">Cancel</a>' : ''}</div>
+        </form>
+      </section>
+      <section class="panel list-panel">
+        <form class="search-form list-search" action="/staff" method="get">
+          <label>Find staff<input type="search" name="q" value="${escape(q)}" placeholder="Name or username" maxlength="100"></label>
+          <button class="button secondary">Search</button>
+        </form>
+        ${staffRows ? `<div class="table-scroll manage-table" role="region" aria-label="Staff accounts" tabindex="0"><table>
+          <thead><tr><th scope="col">Staff member</th><th scope="col">Roles</th><th scope="col">Department</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+          <tbody>${staffRows}</tbody></table></div>` : '<p class="empty">No staff accounts found.</p>'}
+        ${pageLinks('/staff', page, hasNext, q)}
+      </section>
+    </div>` });
+}
+
+export function departmentsPage(context, { rows, page, hasNext, values, error, message, editing }) {
+  const departmentRows = rows.map(unit => `<tr>
+    <td><strong>${escape(unit.name)}</strong></td><td>${escape(unit.code)}</td><td>${accountStatus(unit.active)}</td>
+    <td><a class="button secondary compact" href="/departments/${unit._id}/edit" aria-label="Edit ${escape(unit.name)}">Edit</a></td>
+  </tr>`).join('');
+  return layout({ ...context, title: 'Departments', active: '/departments', content: `
+    ${titleBlock('Departments', 'Maintain the departments available for staff assignment.')}
+    ${flash(message, error)}
+    <div class="management-grid">
+      <section class="panel form-panel">
+        <h2>${editing ? 'Edit department' : 'Add department'}</h2>
+        <form action="/departments${editing ? '/' + editing : ''}" method="post" class="stack">
+          ${csrfField(context.csrf)}
+          <label>Department name<input name="name" value="${escape(values.name)}" maxlength="100" required></label>
+          <label>Department code<input name="code" value="${escape(values.code)}" maxlength="20" minlength="2" required></label>
+          ${editing ? `<label class="checkbox"><input type="checkbox" name="active" value="yes" ${values.active !== false ? 'checked' : ''}> Department active</label>` : ''}
+          <div class="form-actions"><button class="button primary">${editing ? 'Save changes' : 'Add department'}</button>
+            ${editing ? '<a class="button secondary" href="/departments">Cancel</a>' : ''}</div>
+        </form>
+      </section>
+      <section class="panel list-panel">
+        ${departmentRows ? `<div class="table-scroll manage-table" role="region" aria-label="Department list" tabindex="0"><table>
+          <thead><tr><th scope="col">Department</th><th scope="col">Code</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+          <tbody>${departmentRows}</tbody></table></div>` : '<p class="empty">No departments have been added.</p>'}
+        ${pageLinks('/departments', page, hasNext)}
+      </section>
+    </div>` });
 }

@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import { writeAudit } from './audit.js';
 import { parsePrice } from './laboratory.js';
 import { invoiceLabels, paymentMethods, visitCharges } from './billing.js';
 import { patientId } from './patients.js';
@@ -93,6 +94,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
       if (error.code !== 11000) throw error;
       return fail('This service code is already in use.', 409);
     }
+    await req.audit('billing.service', editing || values.code);
     res.redirect(303, '/services?notice=saved');
   }
 
@@ -143,7 +145,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     if (!invoiceId || !chargeKeys.length || chargeKeys.some(key => !/^(service|lab|medicine):[a-f\d]{24}$/.test(key))) {
       return fail('Select at least one available charge.');
     }
-    const { client, appointments, invoices, billingServices } = await getDatabase();
+    const { client, appointments, invoices, billingServices, auditLogs } = await getDatabase();
     const actor = req.context.user;
     const invoiceKey = { _id: invoiceId, visitId: _id, createdBy: actor._id, chargeKeys };
     const redirect = () => res.redirect(303, '/billing/invoices/' + invoiceId + '?notice=issued');
@@ -171,6 +173,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
           ...invoiceKey, patientId: visit.patientId, patientName: visit.patientName, items, totalMinor, paidMinor: 0,
           status: totalMinor === 0 ? 'paid' : 'unpaid', createdAt: new Date(), createdByName: actor.name,
         }, { session });
+        await writeAudit(auditLogs, actor, 'billing.invoice', invoiceId, session);
       }));
     } catch (error) {
       if (error instanceof BillingConflict) return fail(error.message, 409);
@@ -211,7 +214,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         values.reference.length > 120 || (values.method !== 'cash' && !values.reference)) {
       return fail('Enter a positive amount, select the payment method and provide a transaction reference for non-cash payments.');
     }
-    const { client, invoices, payments } = await getDatabase();
+    const { client, invoices, payments, auditLogs } = await getDatabase();
     const actor = req.context.user;
     const paymentKey = { _id, invoiceId, amountMinor, method: values.method, reference: values.reference, receivedBy: actor._id };
     const redirect = () => res.redirect(303, '/billing/receipts/' + _id);
@@ -232,6 +235,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
           paidAfterMinor: paidMinor, balanceAfterMinor: invoice.totalMinor - paidMinor,
           receivedByName: actor.name, createdAt: new Date(),
         }, { session });
+        await writeAudit(auditLogs, actor, 'billing.payment', _id, session);
       }));
     } catch (error) {
       if (error instanceof BillingConflict) return fail(error.message, 409);

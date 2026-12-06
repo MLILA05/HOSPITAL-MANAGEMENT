@@ -3,6 +3,9 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ObjectId } from 'mongodb';
 import { connectDatabase } from './database.js';
+import { limitSignIn } from './sign-in-limits.js';
+import { auditNotice } from './audit.js';
+import { registerAuditRoutes } from './audit-routes.js';
 import { acceptablePassword, hashPassword, token, verifyPassword } from './auth.js';
 import { availableDoctors, can, userRoles } from './roles.js';
 import { registerStaffRoutes } from './staff-routes.js';
@@ -21,8 +24,7 @@ const statuses = ['pending', 'approved', 'cancelled'];
 const slotTimes = Array.from({ length: 20 }, (_, index) =>
   String(8 + Math.floor(index / 2)).padStart(2, '0') + ':' + (index % 2 ? '30' : '00'));
 const sessionDuration = 8 * 60 * 60 * 1000;
-const loginWindow = 15 * 60 * 1000;
-const attempts = new Map();
+
 const field = (value, max = 120) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
 const id = value => /^[a-f0-9]{24}$/i.test(value) ? new ObjectId(value) : null;
 const search = value => new RegExp(RegExp.escape(value), 'i');
@@ -57,6 +59,7 @@ app.use((req, res, next) => {
     'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   });
   next();
 });
@@ -82,7 +85,8 @@ function getDatabase() {
 app.use(async (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   req.context = {};
-  await getDatabase();
+  const { auditLogs } = await getDatabase();
+  req.audit = (action, key, actor = req.context.user) => auditNotice(auditLogs, actor, action, key);
   const raw = cookie(req, 'hms_session');
   if (tokenPattern.test(raw)) {
     const session = await sessions.findOne({ _id: hash(raw), expiresAt: { $gt: new Date() } });
@@ -142,35 +146,32 @@ app.post('/login', async (req, res) => {
   const username = field(req.body.username, 40).toLowerCase();
   const password = typeof req.body.password === 'string' ? req.body.password : '';
   const now = Date.now();
-  for (const [key, attempt] of attempts) {
-    if (attempt.expiresAt <= now) attempts.delete(key);
-  }
-  const key = req.ip;
-  const attempt = attempts.get(key) || { count: 0, expiresAt: now + loginWindow };
-  if (attempt.count >= 20) {
+  const { signInLimits } = await getDatabase();
+  const wait = await limitSignIn(signInLimits, req, username, now);
+  if (wait) {
+    res.set('Retry-After', String(wait));
     return res.status(429).send(loginPage({ csrf, username, error: 'Too many sign-in attempts. Try again later.' }));
   }
   if (!/^[a-z0-9._-]{3,40}$/.test(username) || !password || password.length > 128) {
     return res.status(400).send(loginPage({ csrf, username, error: 'Enter a valid username and password.' }));
   }
-  attempt.count += 1;
-  attempts.set(key, attempt);
   const user = await staff.findOne({ username });
   if (!await verifyPassword(password, user?.passwordHash) || user?.active === false || !userRoles(user).length) {
     return res.status(401).send(loginPage({ csrf, username, error: 'The username or password is incorrect.' }));
   }
-  attempts.delete(key);
   const raw = token();
   await sessions.insertOne({ _id: hash(raw), staffId: user._id, authVersion: user.authVersion ?? 0, csrf: token(), expiresAt: new Date(now + sessionDuration) });
   if (req.context.sessionId) await sessions.deleteOne({ _id: req.context.sessionId });
   res.clearCookie('hms_login', cookieOptions);
   res.cookie('hms_session', raw, { ...cookieOptions, maxAge: sessionDuration });
+  await req.audit('auth.login', user._id, user);
   res.redirect(303, user.mustChangePassword ? '/account/password' : '/dashboard');
 });
 
 app.post('/logout', signedIn, checkCsrf, async (req, res) => {
   await sessions.deleteOne({ _id: req.context.sessionId });
   res.clearCookie('hms_session', cookieOptions);
+  await req.audit('auth.logout', req.context.user._id);
   res.redirect(303, '/login');
 });
 
@@ -196,6 +197,7 @@ app.post('/account/password', signedIn, checkCsrf, async (req, res) => {
   if (!result.modifiedCount) return fail('Your account changed. Sign in and try again.');
   await sessions.deleteOne({ _id: req.context.sessionId });
   res.clearCookie('hms_session', cookieOptions);
+  await req.audit('auth.password_changed', req.context.user._id);
   res.redirect(303, '/login?password=changed');
 });
 
@@ -208,6 +210,7 @@ registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkC
 registerPharmacyRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerReportRoutes(app, { getDatabase, signedIn, requirePermission, field, validDate, today });
+registerAuditRoutes(app, { getDatabase, signedIn, requirePermission });
 
 async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
   const query = field(req.query.patientSearch).slice(0, 120);
@@ -248,10 +251,11 @@ app.post('/appointments', signedIn, canManage, checkCsrf, async (req, res) => {
     patients.findOne({ _id: patientId }), staff.findOne({ _id: doctorId, ...availableDoctors() }),
   ]);
   if (!patient || !doctor) return fail('Select a registered patient and an available doctor account.');
-  await appointments.insertOne({
+  const created = await appointments.insertOne({
     ...values, patientId, doctorId, patientName: patient.name, doctorName: doctor.name,
     status: 'pending', createdAt: new Date(), createdBy: req.context.user._id,
   });
+  await req.audit('appointment.requested', created.insertedId);
   res.redirect(303, '/appointments?notice=submitted');
 });
 
@@ -298,6 +302,7 @@ app.post('/appointments/:id/status', signedIn, canManage, checkCsrf, async (req,
     const result = await appointments.updateOne({ _id: appointmentId, status: { $in: allowed }, visit: { $exists: false } }, {
       $set: { status, updatedAt: new Date(), updatedBy: req.context.user._id },
     });
+    if (result.modifiedCount) await req.audit('appointment.' + status, appointmentId);
     res.redirect(303, '/appointments?notice=' + (result.modifiedCount ? status : 'stale'));
   } catch (error) {
     if (error.code !== 11000) throw error;
@@ -311,7 +316,7 @@ app.use((error, req, res, next) => {
   if (error.status === 400 || error.status === 413) {
     return reject(res, req.context, error.status, 'Invalid request', 'Return to the form and check the information you entered.');
   }
-  console.error(error.name, error.code || '', error.message);
+  console.error(error.name, error.code || '');
   reject(res, req.context, 500, 'Something went wrong', 'Please try again.');
 });
 

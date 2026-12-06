@@ -66,6 +66,7 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
       _id, ...values, phone: normalizePhone(values.phone), recordVersion: 0,
       createdAt: new Date(), registeredBy: req.context.user._id,
     });
+    await req.audit('patient.registered', _id);
     res.redirect(303, '/patients/' + _id + '?notice=created');
   });
 
@@ -129,6 +130,7 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
       $inc: { recordVersion: 1 },
     });
     if (!result.modifiedCount) return conflict();
+    await req.audit('patient.updated', _id);
     res.redirect(303, '/patients/' + _id + '?notice=saved');
   });
 }

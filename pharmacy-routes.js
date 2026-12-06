@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import { writeAudit } from './audit.js';
 import { can } from './roles.js';
 import { parsePrice } from './laboratory.js';
 import { patientId } from './patients.js';
@@ -98,6 +99,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       if (error.code !== 11000) throw error;
       return fail('This medicine code is already in use.', 409);
     }
+    await req.audit('medicine.catalogue', editing || values.code);
     res.redirect(303, '/medicines?notice=saved');
   }
 
@@ -130,7 +132,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
 
   app.post('/medicines/:id/stock', signedIn, inventory, checkCsrf, async (req, res) => {
     const _id = oid(req.params.id);
-    const { client, medicines, medicineBatches, stockMovements } = await getDatabase();
+    const { client, medicines, medicineBatches, stockMovements, auditLogs } = await getDatabase();
     const medicine = _id && await medicines.findOne({ _id });
     if (!medicine) return missing(req, res);
     const values = {
@@ -150,6 +152,8 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     }
     const actor = req.context.user;
     const batchKey = values.batchNumber.toUpperCase();
+    const movementAction = 'pharmacy.receipt';
+    const movementKey = receiptId;
     const exactReceipt = {
       _id: receiptId, type: 'receipt', medicineId: _id, quantity, batchKey, expiresOn,
       reference: values.reference, recordedBy: actor._id,
@@ -171,6 +175,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
           ...exactReceipt, batchId: batch._id, batchNumber: batch.batchNumber,
           staffName: actor.name, createdAt: now,
         }, { session });
+        await writeAudit(auditLogs, actor, movementAction, movementKey, session);
       }));
     } catch (error) {
       if (error instanceof StockConflict) return fail(error.message, 409);
@@ -217,6 +222,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       } }, { projection: { _id: 1 } });
       if (!previous) return conflict(req, res);
     }
+    if (saved.modifiedCount) await req.audit('pharmacy.prescribed', prescriptionId);
     res.redirect(303, '/visits/' + _id + '/consultation?notice=prescribed');
   });
 
@@ -297,8 +303,10 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       });
     };
     if (!dispenseId || !batchId || !quantity) return fail('Select an unexpired batch and enter a positive whole-number quantity.');
-    const { client, appointments, medicineBatches, stockMovements } = await getDatabase();
+    const { client, appointments, medicineBatches, stockMovements, auditLogs } = await getDatabase();
     const actor = req.context.user;
+    const movementAction = 'pharmacy.dispense';
+    const movementKey = dispenseId;
     const movement = { _id: dispenseId, type: 'dispense', visitId: visit._id,
       prescriptionId: prescription._id, medicineId: prescription.medicineId, batchId, quantity, recordedBy: actor._id };
     const redirect = () => res.redirect(303, '/pharmacy/' + visit._id + '/' + prescription._id + '?notice=dispensed');
@@ -326,6 +334,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
           ...movement, batchNumber: batch.batchNumber, batchKey: batch.batchKey, expiresOn: batch.expiresOn,
           staffName: actor.name, createdAt: now,
         }, { session });
+        await writeAudit(auditLogs, actor, movementAction, movementKey, session);
       }));
     } catch (error) {
       if (error instanceof StockConflict) return fail(error.message, 409);

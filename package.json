@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env start.js",
     "staff:create": "node --env-file-if-exists=.env create-staff.js",
-    "test": "node --test"
+    "test": "node --test",
+    "staff:reset": "node --env-file-if-exists=.env reset-staff.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

@@ -129,15 +129,18 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
     if (!departmentId || !await departments.findOne({ _id: departmentId, active })) {
       return fail('Select an active department.');
     }
+    let createdId;
     try {
-      await staff.insertOne({
+      const created = await staff.insertOne({
         ...values, departmentId, active: true, mustChangePassword: true, authVersion: 0, recordVersion: 0, createdAt: new Date(),
         createdBy: req.context.user._id, passwordHash: await hashPassword(password),
       });
+      createdId = created.insertedId;
     } catch (error) {
       if (error.code !== 11000) throw error;
       return fail('That username is already in use.');
     }
+    await req.audit('staff.created', createdId);
     res.redirect(303, '/staff?notice=created');
   });
 
@@ -194,6 +197,7 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
     if (!result.modifiedCount) {
       return renderStaff(req, res, { error: 'This account changed. Open it again to review the latest details.', status: 409 });
     }
+    await req.audit('staff.updated', employeeId);
     res.redirect(303, '/staff?notice=updated');
   });
 
@@ -232,17 +236,19 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
       });
     }
     const data = { ...values, nameKey: values.name.toLowerCase(), updatedAt: new Date(), updatedBy: req.context.user._id };
+    let departmentKey = editing;
     try {
       if (editing) {
         const result = await departments.updateOne({ _id: editing }, { $set: data });
         if (!result.matchedCount) return renderDepartments(req, res, { error: 'Department not found.', status: 404 });
       } else {
-        await departments.insertOne({ ...data, createdAt: data.updatedAt, createdBy: data.updatedBy });
+        departmentKey = (await departments.insertOne({ ...data, createdAt: data.updatedAt, createdBy: data.updatedBy })).insertedId;
       }
     } catch (error) {
       if (error.code !== 11000) throw error;
       return renderDepartments(req, res, { values, editing, error: 'The department code or name is already in use.', status: 409 });
     }
+    await req.audit('department.updated', departmentKey);
     res.redirect(303, '/departments?notice=saved');
   }
 

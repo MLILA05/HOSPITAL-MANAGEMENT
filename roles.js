@@ -11,7 +11,7 @@ export const roleNames = Object.freeze({
 export const roles = Object.keys(roleNames);
 
 const grants = {
-  admin: ['staff.manage', 'departments.manage', 'operations.summary', 'laboratory.catalog', 'medicines.manage', 'services.manage', 'reports.operations', 'reports.finance'],
+  admin: ['staff.manage', 'departments.manage', 'operations.summary', 'laboratory.catalog', 'medicines.manage', 'services.manage', 'reports.operations', 'reports.finance', 'audit.view'],
   receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage', 'visits.register', 'nursing.assign'],
   doctor: ['appointments.assigned', 'patients.assigned', 'consultations.record', 'laboratory.order', 'prescriptions.issue'],
   nurse: ['nursing.record'],

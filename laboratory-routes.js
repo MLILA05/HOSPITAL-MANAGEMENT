@@ -78,6 +78,7 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
       if (error.code !== 11000) throw error;
       return fail('The laboratory test code or name is already in use.', 409);
     }
+    await req.audit('lab.catalogue', editing || values.code);
     res.redirect(303, '/lab-tests?notice=saved');
   }
 
@@ -110,6 +111,7 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
       }, { projection: { _id: 1 } });
       if (!previous) return conflict(req, res);
     }
+    if (saved.modifiedCount) await req.audit('lab.ordered', orderId);
     res.redirect(303, '/visits/' + _id + '/consultation?notice=lab-ordered');
   });
 
@@ -207,6 +209,7 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
       _id: visit._id, 'visit.labOrders': { $elemMatch: { _id: order._id, revision: order.revision } },
     }, { $set: { 'visit.labOrders.$': changes } });
     if (!saved.modifiedCount) return conflict(req, res);
+    await req.audit('lab.' + changes.status, order._id);
     res.redirect(303, '/laboratory/' + visit._id + '/' + order._id + '?notice=' + changes.status);
   });
 }

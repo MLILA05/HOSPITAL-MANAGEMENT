@@ -1,36 +1,11 @@
 import { connectDatabase, roles } from './database.js';
 import { acceptablePassword, hashPassword } from './auth.js';
+import { readPassword } from './cli-password.js';
 
 const [, , role, rawUsername, ...nameParts] = process.argv;
 const username = rawUsername?.trim().toLowerCase();
 const name = nameParts.join(' ').trim();
 
-async function readPassword() {
-  if (!process.stdin.isTTY) {
-    let input = '';
-    for await (const chunk of process.stdin) input += chunk;
-    return input.trimEnd();
-  }
-
-  process.stderr.write('Password (hidden, at least 12 characters): ');
-  process.stdin.setRawMode(true);
-  process.stdin.setEncoding('utf8');
-  let password = '';
-  try {
-    for await (const chunk of process.stdin) {
-      for (const character of chunk) {
-        if (character === '\x03') throw new Error('Cancelled.');
-        if (character === '\r' || character === '\n') return password;
-        if (character === '\x7f' || character === '\b') password = password.slice(0, -1);
-        else password += character;
-      }
-    }
-    return password;
-  } finally {
-    process.stderr.write('\n');
-    process.stdin.setRawMode(false);
-  }
-}
 
 try {
   if (!roles.includes(role) || !/^[a-z0-9._-]{3,40}$/.test(username || '') || !name || name.length > 100) {

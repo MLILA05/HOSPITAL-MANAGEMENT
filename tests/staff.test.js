@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { ObjectId } from 'mongodb';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -56,7 +57,7 @@ test('hospital workflows enforce role-based access through reporting and exports
         }
         const body = await response.text();
         csrf = body.match(/name="csrf" value="([a-f0-9]{64})"/)?.[1] || csrf;
-        return { status: response.status, location: response.headers.get('location'), body };
+        return { status: response.status, location: response.headers.get('location'), body, headers: response.headers };
       }
       return {
         request,
@@ -546,6 +547,45 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal((await admin.request('/departments/' + departmentId, { name: 'Outpatient', code: 'OPD' })).location,
       '/departments?notice=saved');
     assert.equal((await admin.request('/staff', { ...employee, username: 'differentuser' })).status, 400);
+    const { auditLogs } = await getDatabase();
+    assert.equal((await employeeBrowser.request('/audit')).status, 403);
+    assert.equal((await browser().request('/audit')).location, '/login');
+    const audit = await admin.request('/audit?action=billing.payment');
+    assert.equal(audit.status, 200);
+    assert.match(audit.body, /Payment recorded/);
+    assert.doesNotMatch(audit.body, /SAMPLE-MOBILE-REF|Sample diagnosis|Test-personal-password/);
+    assert.equal(await auditLogs.countDocuments({ action: 'billing.payment' }), 2);
+    assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice' }), 1);
+    assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.receipt' }), 2);
+    assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.dispense' }), 2);
+    assert.ok(await auditLogs.countDocuments({ action: 'report.exported' }) >= 2);
+
+    const reset = spawn(process.execPath, ['reset-staff.js', 'legacydoctor'], {
+      cwd: process.cwd(), env: process.env, stdio: ['pipe','pipe','pipe'],
+    });
+    let resetLog = '';
+    reset.stdout.on('data', chunk => { resetLog += chunk; });
+    reset.stderr.on('data', chunk => { resetLog += chunk; });
+    reset.stdin.end('Test-reset-password\n');
+    const [resetExit] = await once(reset, 'close');
+    assert.equal(resetExit, 0, resetLog);
+    assert.equal((await legacyDoctor.request('/dashboard')).location, '/login');
+    assert.equal((await legacyDoctor.login('legacydoctor', initialPassword)).status, 401);
+    assert.equal((await legacyDoctor.login('legacydoctor', 'Test-reset-password')).location, '/account/password');
+    assert.equal(await auditLogs.countDocuments({ action: 'auth.password_reset', target: doctorId.toString() }), 1);
+
+    const throttleBrowser = browser();
+    await throttleBrowser.request('/login');
+    for (let n = 0; n < 16; n++) {
+      assert.equal((await throttleBrowser.request('/login', {
+        username: 'throttlecheck', password: 'Wrong-test-password',
+      })).status, 401);
+    }
+    const blocked = await browser().login('throttlecheck', 'Wrong-test-password');
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+    assert.match(blocked.headers.get('cache-control'), /no-store/);
+
     assert.equal((await employeeBrowser.request('/logout', {})).location, '/login');
     assert.equal((await employeeBrowser.request('/dashboard')).location, '/login');
   } finally {

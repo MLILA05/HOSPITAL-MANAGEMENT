@@ -9,6 +9,8 @@ export async function connectDatabase() {
   try {
     await client.connect();
     const database = client.db(process.env.MONGODB_DATABASE || 'hospital_management');
+    const auditLogs = database.collection('audit_logs');
+    const signInLimits = database.collection('signin_limits');
     const staff = database.collection('staff');
     const departments = database.collection('departments');
     const sessions = database.collection('sessions');
@@ -39,6 +41,9 @@ export async function connectDatabase() {
       payments.createIndex({ invoiceId: 1, createdAt: -1, _id: -1 }),
       payments.createIndex({ createdAt: -1 }),
       payments.createIndex({ method: 1, referenceKey: 1 }, { unique: true, partialFilterExpression: { referenceKey: { $type: 'string' } } }),
+      signInLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+      auditLogs.createIndex({ createdAt: -1, _id: -1 }),
+      auditLogs.createIndex({ action: 1, createdAt: -1, _id: -1 }),
       staff.createIndex({ username: 1 }, { unique: true }),
       departments.createIndex({ code: 1 }, { unique: true }),
       departments.createIndex({ nameKey: 1 }, { unique: true }),
@@ -57,7 +62,7 @@ export async function connectDatabase() {
       appointments.createIndex({ 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
       appointments.createIndex({ doctorId: 1, 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
     ]);
-    return { client, staff, departments, sessions, patients, appointments, labTests, medicines, medicineBatches, stockMovements, billingServices, invoices, payments };
+    return { client, staff, departments, sessions, patients, appointments, labTests, medicines, medicineBatches, stockMovements, billingServices, invoices, payments, auditLogs, signInLimits };
   } catch (error) {
     await client.close();
     throw error;

@@ -81,3 +81,7 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 - Date filters are inclusive in East Africa Time. Monthly reports include the months covered by the selected dates, with partial months when the selection starts or ends mid-month.
 - Report pages support pagination. PDF and Excel downloads include the selected report period. A single export supports up to 5,000 rows and a 4 MiB response. Reports reject larger downloads without silently dropping rows.
 - The staff activity report draws on recorded workflow actions. It is separate from a formal system audit history.
+
+## Operations
+
+See [Operations](OPERATIONS.md) for deployment checks, operator password recovery, the audit log, backup and restore procedures, and application routes.

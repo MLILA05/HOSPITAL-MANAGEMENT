@@ -4,6 +4,7 @@ import { vitalFields } from './nursing.js';
 import { formatPrice, labLabels, publishedResult } from './laboratory.js';
 import { invoiceLabels, invoiceNumber, paymentMethods, receiptNumber } from './billing.js';
 import { reportCell } from './reports.js';
+import { auditActions } from './audit.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -36,6 +37,7 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
+      ${can(user, 'audit.view') ? navLink('/audit', 'Audit log', active) : ''}
       ${navLink('/account/password', 'Password', active)}
     </nav>`}
     <div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
@@ -1186,4 +1188,31 @@ export function reportsPage(context, { key, options, definition, from, to, perio
         </nav>` : ''}
       </section>
     </div>` });
+}
+
+export function auditPage(context, { rows, action, page, hasNext }) {
+  const toPage = target => escape('/audit?' + new URLSearchParams({ action, page: target }));
+  return layout({ ...context, title: 'Audit log', active: '/audit', content: `
+    ${titleBlock('Audit log', 'Review recorded staff actions and their timestamps.')}
+    <section class="panel list-panel">
+      <form class="search-form list-search" method="get" action="/audit">
+        <label>Action<select name="action"><option value="">All actions</option>
+          ${Object.entries(auditActions).map(([key, label]) =>
+            `<option value="${key}" ${action === key ? 'selected' : ''}>${escape(label)}</option>`).join('')}
+        </select></label>
+        <button class="button secondary">Filter</button>
+      </form>
+      ${rows.length ? `<div class="table-scroll manage-table" role="region" aria-label="Audit events" tabindex="0"><table>
+        <thead><tr><th scope="col">Date and time</th><th scope="col">Staff member</th>
+          <th scope="col">Action</th><th scope="col">Record reference</th></tr></thead>
+        <tbody>${rows.map(event => `<tr>
+          <td>${visitDateTime.format(new Date(event.createdAt))} EAT</td><td>${escape(event.actorName)}</td>
+          <td>${escape(auditActions[event.action] || event.action)}</td><td>${escape(event.target)}</td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No audit events found.</p>'}
+      ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Audit pages">
+        ${page > 1 ? `<a class="button secondary" href="${toPage(page - 1)}">Previous</a>` : ''}
+        <span>Page ${page}</span>
+        ${hasNext ? `<a class="button secondary" href="${toPage(page + 1)}">Next</a>` : ''}
+      </nav>` : ''}
+    </section>` });
 }

@@ -73,6 +73,7 @@ export function registerReportRoutes(app, { getDatabase, signedIn, requirePermis
     if (data.length > memoryLimit) {
       return reject(413, 'Report export is too large', 'Narrow the report period where available and try again.');
     }
+    await req.audit('report.exported', key + '/' + format);
     res.attachment('hospital-' + key + '-' + (to || date) + '.' + format).send(data);
   }
 

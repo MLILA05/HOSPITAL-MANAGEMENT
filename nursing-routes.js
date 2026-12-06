@@ -84,6 +84,7 @@ export function registerNursingRoutes(app, { getDatabase, signedIn, requirePermi
       } },
     });
     if (!result.modifiedCount) return conflict(req, res);
+    await req.audit('nursing.assigned', _id);
     res.redirect(303, '/visits?notice=nurse-assigned');
   });
 
@@ -148,6 +149,7 @@ export function registerNursingRoutes(app, { getDatabase, signedIn, requirePermi
       } }, { projection: { _id: 1 } });
       if (!saved) return conflict(req, res);
     }
+    if (result.modifiedCount) await req.audit('nursing.assessed', _id);
     res.redirect(303, resultUrl);
   });
 }

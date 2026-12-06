@@ -67,7 +67,10 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     }, {
       $set: { visit: { status: 'waiting', openedAt: new Date(), openedBy: req.context.user._id, revision: 0 } },
     });
-    if (result.modifiedCount) return res.redirect(303, '/visits?notice=checked-in');
+    if (result.modifiedCount) {
+      await req.audit('visit.checked_in', _id);
+      return res.redirect(303, '/visits?notice=checked-in');
+    }
     const current = await appointments.findOne({ _id }, { projection: { visit: 1 } });
     res.redirect(303, '/visits?notice=' + (current?.visit ? 'already-checked-in' : 'unavailable'));
   });
@@ -122,6 +125,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
         reason: values.reason, createdAt: openedAt, createdBy: req.context.user._id,
         visit: { status: 'waiting', openedAt, openedBy: req.context.user._id, revision: 0 },
       });
+      await req.audit('visit.walk_in', intake);
     } catch (error) {
       if (error.code !== 11000) throw error;
       const prior = await appointments.findOne({
@@ -189,6 +193,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
       ...assigned(req, _id), 'visit.status': { $in: ['waiting','in_consultation'] }, 'visit.revision': record.visit.revision,
     }, { $set: changes, $inc: { 'visit.revision': 1 } });
     if (!result.modifiedCount) return conflict();
+    await req.audit(action === 'close' ? 'consultation.closed' : 'consultation.saved', _id);
     res.redirect(303, '/visits/' + _id + '/consultation?notice=' + (action === 'close' ? 'closed' : 'saved'));
   });
 }

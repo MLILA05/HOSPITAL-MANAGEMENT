@@ -2,6 +2,7 @@ import { can, roleNames, roles, userRoles } from './roles.js';
 import { patientNumber } from './patients.js';
 import { vitalFields } from './nursing.js';
 import { formatPrice, labLabels, publishedResult } from './laboratory.js';
+import { invoiceLabels, invoiceNumber, paymentMethods, receiptNumber } from './billing.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -28,6 +29,8 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'laboratory.catalog') ? navLink('/lab-tests', 'Lab tests', active) : ''}
       ${can(user, 'pharmacy.dispense') ? navLink('/pharmacy', 'Pharmacy', active) : ''}
       ${can(user, 'medicines.manage') || can(user, 'pharmacy.inventory') ? navLink('/medicines', 'Medicines', active) : ''}
+      ${can(user, 'billing.manage') ? navLink('/billing', 'Billing', active) : ''}
+      ${can(user, 'services.manage') ? navLink('/services', 'Service prices', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
@@ -206,6 +209,8 @@ export function dashboardPage(context, metrics) {
     ['laboratory.process', '/laboratory', 'Open laboratory queue'],
     ['laboratory.catalog', '/lab-tests', 'Manage lab tests'],
     ['pharmacy.dispense', '/pharmacy', 'Open dispensing queue'],
+    ['billing.manage', '/billing', 'Open billing'],
+    ['services.manage', '/services', 'Manage service prices'],
   ].filter(([permission]) => can(user, permission));
   if (can(user, 'appointments.manage') || can(user, 'appointments.assigned')) {
     actions.push(['', '/appointments', 'View appointments']);
@@ -213,10 +218,6 @@ export function dashboardPage(context, metrics) {
   if (can(user, 'visits.register') || can(user, 'consultations.record')) {
     actions.push(['', '/visits', 'View visits']);
   }
-  const upcoming = {
-    cashier: 'Invoices and payments',
-  };
-  const pending = userRoles(user).map(role => upcoming[role]).filter(Boolean);
   return layout({ ...context, title: 'Dashboard', active: '/dashboard', content: `
     ${titleBlock(roleLabel(user), 'Signed in as ' + escape(user.name) + '.')}
     ${metrics.length ? `<dl class="metrics" aria-label="Dashboard totals">
@@ -225,7 +226,6 @@ export function dashboardPage(context, metrics) {
     <section class="panel form-panel">
       ${actions.length ? `<h2>Available actions</h2><div class="dashboard-actions">${actions.map(([, url, label]) =>
         `<a class="button secondary" href="${url}">${label}</a>`).join('')}</div>` : ''}
-      ${pending.length ? `<p>${pending.join(', ')} ${pending.length === 1 ? 'will be available in a later release.' : 'will be available in later releases.'}</p>` : ''}
     </section>` });
 }
 
@@ -952,5 +952,185 @@ export function prescriptionPage(context, { visit, prescription }, { batches, mo
     </section>
     <section class="panel list-panel patient-history nursing-history">
       <h2>Dispensing history</h2>${pharmacyMovements(movements, prescription.stockUnit, 'Dispensing history')}
+    </section>` });
+}
+
+const tzMoney = amount => 'TZS ' + formatPrice(amount);
+const invoiceBadge = status => '<span class="badge ' + (status === 'paid' ? 'approved' : 'pending') + '">' +
+  escape(invoiceLabels[status]) + '</span>';
+
+export function serviceCataloguePage(context, { rows, q, page, hasNext, editing, values, error, notice }) {
+  const price = values.price ?? (values.priceMinor === undefined ? '' : formatPrice(values.priceMinor));
+  const items = rows.map(service => `<tr>
+    <td><strong>${escape(service.name)}</strong></td><td>${escape(service.code)}</td><td>${escape(service.category)}</td>
+    <td>${formatPrice(service.priceMinor)}</td><td>${accountStatus(service.active)}</td>
+    <td><a class="button compact secondary" href="/services/${service._id}/edit" aria-label="Edit ${escape(service.name)}">Edit</a></td>
+  </tr>`).join('');
+  return layout({ ...context, title: 'Service prices', active: '/services', content: `
+    ${titleBlock('Service prices', 'Set charges for consultations and other hospital services.')}
+    ${flash(notice, error)}
+    <div class="management-grid">
+      <section class="panel form-panel">
+        <h2>${editing ? 'Edit service' : 'Add service'}</h2>
+        <form class="stack" method="post" action="/services${editing ? '/' + editing : ''}">
+          ${csrfField(context.csrf)}
+          ${editing ? `<input type="hidden" name="revision" value="${escape(values.revision)}">` : ''}
+          <label>Service name<input name="name" maxlength="120" value="${escape(values.name)}" required></label>
+          <label>Service code<input name="code" minlength="2" maxlength="24" value="${escape(values.code)}" required></label>
+          <label>Category<input name="category" maxlength="80" value="${escape(values.category)}" required></label>
+          <label>Price (TZS)<input inputmode="decimal" name="price" maxlength="13" value="${escape(price)}" required></label>
+          ${editing ? `<label class="checkbox"><input type="checkbox" name="active" value="yes" ${values.active !== false ? 'checked' : ''}>Service active</label>` : ''}
+          <div class="form-actions"><button class="button primary">Save service</button>
+            ${editing ? '<a class="button secondary" href="/services">Cancel</a>' : ''}</div>
+        </form>
+      </section>
+      <section class="panel list-panel">
+        <form class="search-form list-search" action="/services" method="get">
+          <label>Find a service<input type="search" name="q" value="${escape(q)}" maxlength="120" placeholder="Service, category or code"></label>
+          <button class="button secondary">Search</button>
+        </form>
+        ${items ? `<div class="table-scroll manage-table" role="region" aria-label="Service price list" tabindex="0"><table>
+          <thead><tr><th scope="col">Service</th><th scope="col">Code</th><th scope="col">Category</th>
+            <th scope="col">Price (TZS)</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+          <tbody>${items}</tbody></table></div>` : '<p class="empty">No services found.</p>'}
+        ${pageLinks('/services', page, hasNext, q)}
+      </section>
+    </div>` });
+}
+
+function invoiceRows(rows) {
+  return `<div class="table-scroll manage-table" role="region" aria-label="Invoices" tabindex="0"><table>
+    <thead><tr><th scope="col">Invoice</th><th scope="col">Patient</th><th scope="col">Total</th><th scope="col">Outstanding</th>
+      <th scope="col">Status</th></tr></thead>
+    <tbody>${rows.map(invoice => `<tr>
+      <td><strong><a class="patient-number" href="/billing/invoices/${invoice._id}">${invoiceNumber(invoice._id)}</a></strong>
+        <span class="cell-meta">${visitDateTime.format(new Date(invoice.createdAt))} EAT</span></td>
+      <td>${escape(invoice.patientName)}</td>
+      <td>${tzMoney(invoice.totalMinor)}</td><td>${tzMoney(invoice.totalMinor - invoice.paidMinor)}</td>
+      <td>${invoiceBadge(invoice.status)}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+export function billingListPage(context, { rows, q, page, status, mode, hasNext }) {
+  const visits = mode === 'visits';
+  const toPage = target => escape('/billing?' + new URLSearchParams({ mode, q, status, page: target }));
+  return layout({ ...context, title: 'Billing', active: '/billing', content: `
+    ${titleBlock('Billing', visits ? 'Find a patient visit to issue an invoice.' : 'Review invoices and record payments.',
+      visits ? '<a class="button secondary" href="/billing">View invoices</a>' : '<a class="button primary" href="/billing?mode=visits">Create invoice</a>')}
+    <section class="panel list-panel">
+      <form action="/billing" method="get" class="search-form list-search">
+        <input type="hidden" name="mode" value="${mode}">
+        <label>${visits ? 'Find a patient visit' : 'Find an invoice'}<input type="search" name="q" value="${escape(q)}"
+          maxlength="120" placeholder="${visits ? 'Patient name or number' : 'Patient name, patient number or invoice number'}"></label>
+        ${visits ? '' : `<label>Status<select name="status"><option value="">All statuses</option>
+          ${Object.entries(invoiceLabels).map(([value, label]) => `<option value="${value}" ${status === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></label>`}
+        <button class="button secondary">Search</button>
+      </form>
+      ${rows.length ? visits ? `<div class="table-scroll" role="region" aria-label="Billable visits" tabindex="0"><table>
+        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Checked in</th>
+          <th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+        <tbody>${rows.map(visit => `<tr>
+          <td><strong>${escape(visit.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(visit.patientId)}</span></td>
+          <td>${escape(visit.doctorName)}</td><td>${visitDateTime.format(new Date(visit.visit.openedAt))} EAT</td>
+          <td>${visitBadge(visit.visit.status)}</td>
+          <td><a class="button compact secondary" href="/billing/visits/${visit._id}">View charges</a></td>
+        </tr>`).join('')}</tbody></table></div>` : invoiceRows(rows) :
+        `<p class="empty">No ${visits ? 'visits' : 'invoices'} found.</p>`}
+      ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Billing pages">
+        ${page > 1 ? `<a class="button secondary" href="${toPage(page - 1)}">Previous</a>` : ''}
+        <span>Page ${page}</span>
+        ${hasNext ? `<a class="button secondary" href="${toPage(page + 1)}">Next</a>` : ''}
+      </nav>` : ''}
+    </section>` });
+}
+
+export function billingVisitPage(context, { visit, charges, issued, error, invoiceId }) {
+  const groups = { service: 'Hospital services', lab: 'Laboratory tests', medicine: 'Prescribed medicines' };
+  return layout({ ...context, title: 'Visit charges', active: '/billing', content: `
+    ${titleBlock('Visit charges', escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
+      '<a class="button secondary" href="/billing?mode=visits">Back to visits</a>')}
+    ${flash(null, error)}
+    <section class="panel form-panel">
+      <h2>Available charges</h2>
+      ${charges.length ? `<form method="post" action="/billing/visits/${visit._id}" class="stack">
+        ${csrfField(context.csrf)}<input type="hidden" name="invoiceId" value="${escape(invoiceId)}">
+        ${Object.entries(groups).map(([key, label]) => {
+          const items = charges.filter(item => item.key.startsWith(key + ':'));
+          return items.length ? `<fieldset><legend>${label}</legend><div class="choices">
+            ${items.map(item => `<label><input type="checkbox" name="charges" value="${escape(item.key)}">
+              <span>${escape(item.description)} · ${item.quantity} × ${tzMoney(item.unitPriceMinor)}</span></label>`).join('')}
+          </div></fieldset>` : '';
+        }).join('')}
+        <div><button class="button primary">Issue invoice</button></div>
+      </form>` : '<p>There are no unbilled charges for this visit.</p>'}
+    </section>
+    <section class="panel list-panel patient-history nursing-history"><h2>Invoices for this visit</h2>
+      ${issued.length ? invoiceRows(issued) : '<p class="empty">No invoices issued.</p>'}</section>` });
+}
+
+export function billingInvoicePage(context, { invoice, recorded, error, values, paymentId, notice }) {
+  const outstanding = invoice.totalMinor - invoice.paidMinor;
+  return layout({ ...context, title: 'Invoice', active: '/billing', content: `
+    ${titleBlock('Invoice', invoiceNumber(invoice._id) + ' · ' + escape(invoice.patientName),
+      '<a class="button secondary" href="/billing">Back to billing</a>')}
+    ${flash(notice, error)}
+    <dl class="metrics">
+      <div class="panel metric"><dt>Invoice total</dt><dd>${tzMoney(invoice.totalMinor)}</dd></div>
+      <div class="panel metric"><dt>Payments received</dt><dd>${tzMoney(invoice.paidMinor)}</dd></div>
+      <div class="panel metric"><dt>Outstanding balance</dt><dd>${tzMoney(outstanding)}</dd></div>
+    </dl>
+    <section class="panel list-panel patient-history"><h2>Invoice items ${invoiceBadge(invoice.status)}</h2>
+      <div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Invoice items"><table>
+        <thead><tr><th scope="col">Charge</th><th scope="col">Quantity</th><th scope="col">Unit price (TZS)</th><th scope="col">Amount (TZS)</th></tr></thead>
+        <tbody>${invoice.items.map(item => `<tr><td>${escape(item.description)}</td><td>${item.quantity}</td>
+          <td>${formatPrice(item.unitPriceMinor)}</td><td>${formatPrice(item.amountMinor)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </section>
+    ${outstanding > 0 && can(context.user, 'payments.receive') ? `<section class="panel form-panel nursing-history">
+      <h2>Record payment</h2>
+      <form method="post" action="/billing/invoices/${invoice._id}/payments" class="form-grid">
+        ${csrfField(context.csrf)}<input type="hidden" name="paymentId" value="${escape(paymentId)}">
+        <label>Amount (TZS)<input inputmode="decimal" name="amount" maxlength="13" value="${escape(values.amount)}" required></label>
+        <label>Payment method<select name="method" required><option value="">Select a method</option>
+          ${Object.entries(paymentMethods).map(([value, label]) =>
+            `<option value="${value}" ${values.method === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></label>
+        <label class="wide">Transaction reference (required for non-cash)<input name="reference" maxlength="120" value="${escape(values.reference)}"></label>
+        <div class="form-actions wide"><button class="button primary">Record payment</button></div>
+      </form>
+    </section>` : ''}
+    <section class="panel list-panel patient-history nursing-history"><h2>Payment history</h2>
+      ${recorded.length ? `<div class="table-scroll manage-table" role="region" aria-label="Payments" tabindex="0"><table>
+        <thead><tr><th scope="col">Receipt</th><th scope="col">Received</th><th scope="col">Method</th><th scope="col">Amount</th></tr></thead>
+        <tbody>${recorded.map(payment => `<tr>
+          <td><a class="patient-number" href="/billing/receipts/${payment._id}">${receiptNumber(payment._id)}</a></td>
+          <td>${visitDateTime.format(new Date(payment.createdAt))} EAT</td>
+          <td>${escape(paymentMethods[payment.method])}</td><td>${tzMoney(payment.amountMinor)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : '<p class="empty">No payments received.</p>'}
+    </section>` });
+}
+
+export function receiptPage(context, invoice, payment) {
+  return layout({ ...context, title: 'Payment receipt', active: '/billing', content: `
+    <div class="receipt-actions form-actions">
+      <button type="button" class="button primary" data-print>Print receipt</button>
+      <a class="button secondary" href="/billing/invoices/${invoice._id}">Back to invoice</a>
+    </div>
+    <section class="panel form-panel receipt">
+      <h1>Payment receipt</h1><p>${receiptNumber(payment._id)}</p>
+      <dl class="demographics">
+        <div><dt>Patient</dt><dd>${escape(invoice.patientName)}</dd></div>
+        <div><dt>Patient number</dt><dd>${patientNumber(invoice.patientId)}</dd></div>
+        <div><dt>Invoice</dt><dd>${invoiceNumber(invoice._id)}</dd></div>
+        <div><dt>Received</dt><dd>${visitDateTime.format(new Date(payment.createdAt))} EAT</dd></div>
+        <div><dt>Payment method</dt><dd>${escape(paymentMethods[payment.method])}</dd></div>
+        <div><dt>Received by</dt><dd>${escape(payment.receivedByName)}</dd></div>
+        ${payment.reference ? `<div><dt>Transaction reference</dt><dd>${escape(payment.reference)}</dd></div>` : ''}
+        <div><dt>Amount received</dt><dd><strong>${tzMoney(payment.amountMinor)}</strong></dd></div>
+        <div><dt>Total paid at receipt</dt><dd>${tzMoney(payment.paidAfterMinor)}</dd></div>
+        <div><dt>Balance at receipt</dt><dd>${tzMoney(payment.balanceAfterMinor)}</dd></div>
+      </dl>
     </section>` });
 }

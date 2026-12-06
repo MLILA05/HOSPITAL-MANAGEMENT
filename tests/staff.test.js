@@ -8,7 +8,7 @@ import { hashPassword } from '../auth.js';
 const initialPassword = 'Test-initial-password';
 const newPassword = 'Test-personal-password';
 
-test('hospital workflows enforce role-based access through medicine dispensing', async () => {
+test('hospital workflows enforce role-based access through payment receipts', async () => {
   process.env.MONGODB_URI = process.env.HMS_TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
   process.env.MONGODB_DATABASE = 'hms_test_' + randomUUID().replaceAll('-', '');
   process.env.SECURE_COOKIES = 'false';
@@ -383,6 +383,73 @@ test('hospital workflows enforce role-based access through medicine dispensing',
     assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '2' })).status, 409);
     assert.doesNotMatch((await employeeBrowser.request('/visits?status=closed')).body, /Sample diagnosis/);
     assert.doesNotMatch((await employeeBrowser.request(profilePath)).body, /Sample diagnosis/);
+
+    await staff.insertOne({ name: 'Test Cashier', username: 'testcashier', roles: ['cashier'], passwordHash: legacyHash });
+    const cashier = browser();
+    assert.equal((await cashier.login('testcashier')).location, '/dashboard');
+    assert.match((await cashier.request('/dashboard')).body, /Outstanding invoices/);
+    assert.equal((await admin.request('/billing')).status, 403);
+    assert.equal((await cashier.request('/services')).status, 403);
+    const service = { code: 'CONSULT', name: 'Sample Consultation Fee', category: 'Consultation', price: '5000.00' };
+    assert.equal((await admin.request('/services', service)).location, '/services?notice=saved');
+    assert.equal((await admin.request('/services', service)).status, 409);
+    assert.equal((await cashier.request('/services', service)).status, 403);
+    const { billingServices, invoices, payments } = await getDatabase();
+    const serviceId = (await billingServices.findOne({ code: 'CONSULT' }))._id;
+    const chargesPath = '/billing/visits/' + intake;
+    assert.match((await cashier.request('/billing?mode=visits&q=' + patientNumber)).body, /View charges/);
+    const chargesPage = await cashier.request(chargesPath);
+    assert.match(chargesPage.body, /Sample Consultation Fee/);
+    assert.match(chargesPage.body, /Sample Laboratory Test/);
+    assert.match(chargesPage.body, /Sample Medicine/);
+    assert.doesNotMatch(chargesPage.body, /Sample diagnosis|Corrected result|Sample instructions/);
+    assert.equal((await legacyDoctor.request(chargesPath)).status, 403);
+    const invoiceId = chargesPage.body.match(/name="invoiceId" value="([a-f\d]{24})"/)[1];
+    const billFields = { invoiceId, charges: ['service:' + serviceId, 'lab:' + orderId, 'medicine:' + prescriptionId] };
+    const invoicePath = '/billing/invoices/' + invoiceId;
+    const duplicateBills = await Promise.all([cashier.request(chargesPath, billFields), cashier.request(chargesPath, billFields)]);
+    assert.ok(duplicateBills.every(response => response.location === invoicePath + '?notice=issued'));
+    assert.equal(await invoices.countDocuments({ visitId: new ObjectId(intake) }), 1);
+    const storedInvoice = await invoices.findOne({ _id: new ObjectId(invoiceId) });
+    assert.equal(storedInvoice.totalMinor, 825200);
+    assert.equal((await cashier.request(chargesPath, { ...billFields, invoiceId: new ObjectId().toString() })).status, 409);
+    assert.equal((await admin.request('/services/' + serviceId, {
+      ...service, price: '6000', revision: '0', active: 'yes',
+    })).location, '/services?notice=saved');
+    assert.match((await cashier.request('/billing?q=INV-' + invoiceId.toUpperCase())).body, /8252\.00/);
+    const originalBill = await cashier.request(invoicePath);
+    assert.match(originalBill.body, /5000\.00/);
+    assert.doesNotMatch(originalBill.body, /6000\.00/);
+    const paymentId = originalBill.body.match(/name="paymentId" value="([a-f\d]{24})"/)[1];
+    const payUrl = invoicePath + '/payments';
+    const pay = { paymentId, method: 'mobile_money', amount: '2500.50', reference: 'SAMPLE-MOBILE-REF' };
+    assert.equal((await cashier.request(payUrl, { ...pay, reference: '' })).status, 400);
+    assert.equal((await cashier.request(payUrl, { ...pay, amount: '10000' })).status, 409);
+    const paymentRepeats = await Promise.all([cashier.request(payUrl, pay), cashier.request(payUrl, pay)]);
+    const receiptPath = '/billing/receipts/' + paymentId;
+    assert.ok(paymentRepeats.every(response => response.location === receiptPath));
+    assert.equal(await payments.countDocuments({ invoiceId: new ObjectId(invoiceId) }), 1);
+    assert.equal((await cashier.request(payUrl, { ...pay, paymentId: new ObjectId().toString(), reference: 'sample-mobile-ref' })).status, 409);
+    const partial = await cashier.request(invoicePath);
+    assert.match(partial.body, /Partly paid/);
+    assert.match(partial.body, /5751\.50/);
+    const paymentReceipt = await cashier.request(receiptPath);
+    assert.match(paymentReceipt.body, /Print receipt/);
+    assert.match(paymentReceipt.body, /SAMPLE-MOBILE-REF/);
+    assert.match(paymentReceipt.body, /5751\.50/);
+    assert.equal((await admin.request(receiptPath)).status, 403);
+    const finalPayment = { method: 'cash', amount: '5751.50' };
+    const race = await Promise.all([
+      cashier.request(payUrl, { ...finalPayment, paymentId: new ObjectId().toString() }),
+      cashier.request(payUrl, { ...finalPayment, paymentId: new ObjectId().toString() }),
+    ]);
+    assert.deepEqual(race.map(response => response.status).sort(), [303, 409]);
+    const paid = await invoices.findOne({ _id: new ObjectId(invoiceId) });
+    assert.equal(paid.status, 'paid');
+    assert.equal(paid.paidMinor, paid.totalMinor);
+    assert.equal(await payments.countDocuments({ invoiceId: paid._id }), 2);
+    assert.match((await cashier.request(receiptPath)).body, /5751\.50/);
+    assert.match((await cashier.request('/dashboard')).body, /TZS 8252\.00/);
 
     const original = await appointments.findOne({ reason: 'Test Appointment' });
     const today = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);

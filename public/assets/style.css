@@ -146,3 +146,12 @@ legend { font-size: .92rem; font-weight: 650; }
 
 .prescription-form { margin-block: 12px 16px; }
 .inventory-layout { max-width: 100%; }
+
+.receipt-actions { margin-bottom: 18px; }
+.receipt dl { margin-top: 20px; }
+@media print {
+  .site-header, .receipt-actions { display: none; }
+  body, .staff-page { color: black; background: white; }
+  main { padding: 0; }
+  .receipt { width: 100%; max-width: none; border: 0; box-shadow: none; }
+}

@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { acceptablePassword, hashPassword } from './auth.js';
 import { can, roles, userRoles } from './roles.js';
+import { formatPrice } from './laboratory.js';
 import { dashboardPage, departmentsPage, staffPage } from './views.js';
 
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
@@ -30,7 +31,7 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
   const manageDepartments = requirePermission('departments.manage');
 
   app.get('/dashboard', signedIn, async (req, res) => {
-    const { staff, departments, patients, appointments, medicines, medicineBatches } = await getDatabase();
+    const { staff, departments, patients, appointments, medicines, medicineBatches, invoices, payments } = await getDatabase();
     const { user } = req.context;
     const date = today();
     const metrics = [];
@@ -72,6 +73,18 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
       metrics.push(
         ['Visits with prescriptions awaiting dispensing', appointments.countDocuments({ 'visit.prescriptions.status': 'issued' })],
         ['Expired batches with stock', medicineBatches.countDocuments({ expiresOn: { $lt: date }, quantity: { $gt: 0 } })],
+      );
+    }
+    if (can(user, 'operations.summary') || can(user, 'billing.manage')) {
+      const starts = new Date(date + 'T00:00:00+03:00');
+      const ends = new Date(starts.valueOf() + 86400000);
+      const revenue = payments.aggregate([
+        { $match: { createdAt: { $gte: starts, $lt: ends } } },
+        { $group: { _id: null, total: { $sum: { $toDecimal: '$amountMinor' } } } },
+      ]).next().then(row => 'TZS ' + formatPrice(row?.total.toString() || 0));
+      metrics.push(
+        ['Payments received today (EAT)', revenue],
+        ['Outstanding invoices', invoices.countDocuments({ status: { $in: ['unpaid','partial'] } })],
       );
     }
     const figures = await Promise.all(metrics.map(async ([label, count]) => [label, await count]));

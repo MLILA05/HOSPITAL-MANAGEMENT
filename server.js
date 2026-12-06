@@ -11,6 +11,7 @@ import { registerVisitRoutes } from './visit-routes.js';
 import { registerNursingRoutes } from './nursing-routes.js';
 import { registerLaboratoryRoutes } from './laboratory-routes.js';
 import { registerPharmacyRoutes } from './pharmacy-routes.js';
+import { registerBillingRoutes } from './billing-routes.js';
 import { patientSearch } from './patients.js';
 import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views.js';
 
@@ -61,7 +62,7 @@ app.use((req, res, next) => {
 app.use('/assets', express.static(fileURLToPath(new URL('./public/assets/', import.meta.url)), {
   index: false,
 }));
-app.use(express.urlencoded({ extended: false, limit: '128kb', parameterLimit: 20 }));
+app.use(express.urlencoded({ extended: false, limit: '128kb', parameterLimit: 1000 }));
 
 let databasePromise;
 let staff, sessions, patients, appointments;
@@ -204,6 +205,7 @@ registerVisitRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, 
 registerNursingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerPharmacyRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
+registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 
 async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
   const query = field(req.query.patientSearch).slice(0, 120);

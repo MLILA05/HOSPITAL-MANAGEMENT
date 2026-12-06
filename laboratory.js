@@ -13,7 +13,10 @@ export function parsePrice(value) {
   return Number(whole) * 100 + Number(decimals.padEnd(2, '0'));
 }
 
-export const formatPrice = value => (value / 100).toFixed(2);
+export function formatPrice(value) {
+  const minor = BigInt(value);
+  return (minor / 100n).toString() + '.' + (minor % 100n).toString().padStart(2, '0');
+}
 
 export function publishedResult(order) {
   return order.results.findLast(result => result.publishedAt);

@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { can } from './roles.js';
-import { labLabels, parsePrice } from './laboratory.js';
+import { effectiveLabPrice, labLabels, parsePrice } from './laboratory.js';
 import { patientId } from './patients.js';
 import { errorPage, labCataloguePage, labDetailPage, labQueuePage } from './views.js';
 
@@ -14,7 +14,7 @@ function pageNumber(value) {
   return Number.isSafeInteger(number) && number >= 1 && number <= 100000 ? number : 1;
 }
 
-export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field }) {
+export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today }) {
   const catalogue = requirePermission('laboratory.catalog');
   const orderTest = requirePermission('laboratory.order');
   const workQueue = requirePermission('laboratory.process');
@@ -29,11 +29,14 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     const q = field(req.query.q).slice(0, 120);
     const page = pageNumber(req.query.page);
     const pattern = q ? new RegExp(RegExp.escape(q), 'i') : null;
-    const criteria = pattern ? { $or: [{ name: pattern }, { code: pattern }] } : {};
+    const criteria = pattern ? { $or: [{ name: pattern }, { code: pattern }, { category: pattern }] } : {};
+    const active = ['active', 'inactive'].includes(req.query.status) ? req.query.status : '';
+    if (active) criteria.active = active === 'active';
     const rows = await labTests.find(criteria).sort({ name: 1, _id: 1 }).skip((page - 1) * pageSize)
       .limit(pageSize + 1).toArray();
     res.status(status).send(labCataloguePage(req.context, {
-      rows: rows.slice(0, pageSize), q, page, hasNext: rows.length > pageSize && page < 100000,
+      rows: rows.slice(0, pageSize).map(test => ({ ...test, currentPrice: effectiveLabPrice(test, today()) })),
+      q, active, today: today(), page, hasNext: rows.length > pageSize && page < 100000,
       editing, values, error, notice: req.query.notice === 'saved' ? 'Laboratory test saved.' : '',
     }));
   }
@@ -44,7 +47,7 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     const { labTests } = await getDatabase();
     const test = _id && await labTests.findOne({ _id });
     if (!test) return unavailable(req, res);
-    return renderCatalogue(req, res, { editing: _id, values: test });
+    return renderCatalogue(req, res, { editing: _id, values: { ...test, currentPrice: effectiveLabPrice(test, today()) } });
   });
 
   async function saveTest(req, res) {
@@ -55,21 +58,42 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     const values = {
       code: field(req.body.code, 24).toUpperCase(), name: field(req.body.name, 120),
       price: field(req.body.price, 13), active: editing ? req.body.active === 'yes' : true,
-      revision,
+      revision, effectiveOn: field(req.body.effectiveOn, 10) || today(),
+      category: field(req.body.category, 100), sampleType: field(req.body.sampleType, 80),
+      description: field(req.body.description, 600), measurementUnit: field(req.body.measurementUnit, 60),
+      referenceRange: field(req.body.referenceRange, 200), turnaroundMinutes: field(req.body.turnaroundMinutes, 6),
     };
     const priceMinor = parsePrice(values.price);
     const fail = (error, status = 400) => renderCatalogue(req, res, { editing, values, error, status });
+    if (!validDate(values.effectiveOn) || values.effectiveOn < today() ||
+        values.category.length > 100 || values.sampleType.length > 80 || values.description.length > 600 ||
+        values.measurementUnit.length > 60 || values.referenceRange.length > 200 ||
+        (values.turnaroundMinutes && !/^[1-9]\d{0,5}$/.test(values.turnaroundMinutes))) {
+      return fail('Check the effective date, turnaround time and test details.');
+    }
     if (!/^[A-Z0-9_-]{2,24}$/.test(values.code) || !values.name || values.name.length > 120 || priceMinor === null) {
       return fail('Enter a test name, a code of 2 to 24 letters, digits, hyphens or underscores, and a valid price in TZS.');
     }
     const actor = req.context.user._id;
-    const data = { code: values.code, name: values.name, nameKey: values.name.toLowerCase(),
-      priceMinor, active: values.active, updatedAt: new Date(), updatedBy: actor };
+    const { code, name, active, category, sampleType, description, measurementUnit, referenceRange, turnaroundMinutes } = values;
+    const data = { code, name, nameKey: name.toLowerCase(), active, category, sampleType, description,
+      measurementUnit, referenceRange, turnaroundMinutes, updatedAt: new Date(), updatedBy: actor };
+    const entry = { priceMinor, effectiveOn: values.effectiveOn, actorId: actor,
+      actorName: req.context.user.name, recordedAt: data.updatedAt };
     try {
       if (!editing) {
-        await labTests.insertOne({ ...data, revision: 0, createdAt: data.updatedAt, createdBy: actor });
+        await labTests.insertOne({ ...data, priceHistory: [entry], revision: 0, createdAt: data.updatedAt, createdBy: actor });
       } else {
         if (!/^\d{1,15}$/.test(revision)) return conflict(req, res);
+        const previous = await labTests.findOne({ _id: editing, revision: Number(revision) });
+        if (!previous) return conflict(req, res);
+        const prior = effectiveLabPrice(previous, values.effectiveOn);
+        if (prior !== priceMinor) {
+          data.priceHistory = [...(previous.priceHistory || [{
+            priceMinor: previous.priceMinor, effectiveOn: previous.createdAt?.toISOString().slice(0, 10) || '1900-01-01',
+            actorName: 'Legacy catalogue', recordedAt: previous.createdAt,
+          }]), { ...entry, previousPriceMinor: prior }];
+        }
         const saved = await labTests.updateOne({ _id: editing, revision: Number(revision) },
           { $set: data, $inc: { revision: 1 } });
         if (!saved.modifiedCount) return conflict(req, res);
@@ -88,29 +112,37 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
   app.post('/visits/:id/lab-orders', signedIn, orderTest, checkCsrf, async (req, res) => {
     const _id = identifier(req.params.id);
     const orderId = identifier(field(req.body.orderId, 24));
-    const testId = identifier(field(req.body.testId, 24));
-    if (!_id || !orderId || !testId) return res.status(400).send(errorPage(req.context,
-      'Test not selected', 'Open the consultation and select an active laboratory test.'));
+    const supplied = Array.isArray(req.body.testId) ? req.body.testId : [req.body.testId];
+    const testIds = [...new Set(supplied)].map(value => identifier(field(value, 24)));
+    if (!_id || !orderId || !testIds.length || testIds.some(id => !id)) return res.status(400).send(errorPage(req.context,
+      'Test not selected', 'Open the consultation and select at least one active laboratory test.'));
     const doctorId = req.context.user._id;
     const { appointments, labTests } = await getDatabase();
     const target = { _id, doctorId };
+    const sameGroup = async () => {
+      const found = await appointments.findOne(target, { projection: { 'visit.labOrders': 1 } });
+      const existing = found?.visit?.labOrders?.filter(row => (row.groupId || row._id).equals(orderId)) || [];
+      return existing.length === testIds.length && testIds.every(id => existing.some(row => row.testId.equals(id)));
+    };
     const visit = await appointments.findOne({ ...target, 'visit.status': openVisit }, { projection: { _id: 1 } });
     if (!visit) return unavailable(req, res);
-    const test = await labTests.findOne({ _id: testId, active: true });
-    if (!test) return res.status(400).send(errorPage(req.context, 'Test unavailable', 'Select an active laboratory test.'));
+    const tests = await labTests.find({ _id: { $in: testIds }, active: true }).toArray();
+    const date = today();
+    if (tests.length !== testIds.length || tests.some(test => effectiveLabPrice(test, date) === null)) {
+      if (await sameGroup()) return res.redirect(303, '/visits/' + _id + '/consultation?notice=lab-ordered');
+      return res.status(400).send(errorPage(req.context, 'Test unavailable', 'Select active tests with a current price.'));
+    }
     const now = new Date();
+    const orders = tests.map((test, index) => ({
+      _id: index === 0 ? orderId : new ObjectId(), groupId: orderId, testId: test._id,
+      testName: test.name, testCode: test.code, priceMinor: effectiveLabPrice(test, date),
+      sampleType: test.sampleType, measurementUnit: test.measurementUnit, referenceRange: test.referenceRange,
+      status: 'requested', revision: 0, orderedAt: now, orderedBy: doctorId, results: [],
+    }));
     const saved = await appointments.updateOne({
       ...target, 'visit.status': openVisit, 'visit.labOrders._id': { $ne: orderId },
-    }, { $push: { 'visit.labOrders': {
-      _id: orderId, testId, testName: test.name, testCode: test.code, priceMinor: test.priceMinor,
-      status: 'requested', revision: 0, orderedAt: now, orderedBy: doctorId, results: [],
-    } } });
-    if (!saved.modifiedCount) {
-      const previous = await appointments.findOne({ ...target,
-        'visit.labOrders': { $elemMatch: { _id: orderId, testId } },
-      }, { projection: { _id: 1 } });
-      if (!previous) return conflict(req, res);
-    }
+    }, { $push: { 'visit.labOrders': { $each: orders } } });
+    if (!saved.modifiedCount && !await sameGroup()) return conflict(req, res);
     if (saved.modifiedCount) await req.audit('lab.ordered', orderId);
     res.redirect(303, '/visits/' + _id + '/consultation?notice=lab-ordered');
   });

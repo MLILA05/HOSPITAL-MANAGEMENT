@@ -170,3 +170,6 @@ legend { font-size: .92rem; font-weight: 650; }
 .report-table td { overflow-wrap: anywhere; }
 .report-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 740px) { .reports-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.lab-test-choices { max-height: 17rem; overflow: auto; margin-block: 10px; }
+.lab-test-choices [hidden] { display: none; }

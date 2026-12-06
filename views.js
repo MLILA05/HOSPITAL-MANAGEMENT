@@ -236,9 +236,9 @@ export function dashboardPage(context, metrics) {
     </section>` });
 }
 
-function pageLinks(path, page, hasNext, query = '') {
+function pageLinks(path, page, hasNext, query = '', filters = {}) {
   if (page === 1 && !hasNext) return '';
-  const to = number => escape(path + '?' + new URLSearchParams({ page: number, ...(query ? { q: query } : {}) }));
+  const to = number => escape(path + '?' + new URLSearchParams({ ...filters, page: number, ...(query ? { q: query } : {}) }));
   return `<nav class="pagination" aria-label="Result pages">
     ${page > 1 ? `<a class="button secondary" href="${to(page - 1)}">Previous</a>` : ''}
     <span>Page ${page}</span>
@@ -625,31 +625,36 @@ function consultationLaboratory(context, record, tests, orderId) {
   const closed = record.visit.status === 'closed';
   return `<section class="panel form-panel nursing-history">
     <h2>Laboratory</h2>
-    ${closed || !can(context.user, 'laboratory.order') ? '' : `<form method="post" action="/visits/${record._id}/lab-orders" class="search-form lab-order-form">
+    ${closed || !can(context.user, 'laboratory.order') ? '' : `<form method="post" action="/visits/${record._id}/lab-orders" class="stack lab-order-form" data-lab-order>
       ${csrfField(context.csrf)}
       <input type="hidden" name="orderId" value="${escape(orderId)}">
-      <label>Test<select name="testId" required>
-        <option value="">${tests.length ? 'Select an active test' : 'No active lab tests available'}</option>
-        ${options(tests, '', item => item.name + ' · ' + item.code)}
-      </select></label>
-      <button class="button primary" ${tests.length ? '' : 'disabled'}>Order test</button>
+      <fieldset><legend>Choose laboratory tests</legend>
+        <label>Find a test<input type="search" data-test-filter placeholder="Test name or code"></label>
+        <div class="choices lab-test-choices">
+          ${tests.map(item => `<label data-test-choice><input type="checkbox" name="testId" value="${item._id}" data-price-minor="${item.priceMinor}">
+            <span>${escape(item.name)} · ${escape(item.code)} · TZS ${formatPrice(item.priceMinor)}</span></label>`).join('')}
+          ${tests.length ? '' : '<p>No active tests have a current price.</p>'}
+        </div>
+        <p>Selected total <output data-test-total aria-live="polite">TZS 0.00</output></p>
+      </fieldset>
+      <button class="button primary" ${tests.length ? '' : 'disabled'}>Order selected tests</button>
     </form>`}
     ${history.length ? `<ol class="assessment-history">${[...history].reverse().map(order => {
       const result = publishedResult(order);
       return `<li>
         <h3>${escape(order.testName)} <span class="cell-meta">${escape(order.testCode)}</span></h3>
-        ${labBadge(order.status)}
+        ${labBadge(order.status)} <span>TZS ${formatPrice(order.priceMinor)}</span>
         ${result ? `<p>Published result · Revision ${result.number}</p>${labValues(result)}` : '<p>No published result yet.</p>'}
       </li>`;
     }).join('')}</ol>` : '<p>No laboratory tests ordered.</p>'}
   </section>`;
 }
 
-export function labCataloguePage(context, { rows, q, page, hasNext, editing, values, error, notice }) {
-  const price = values.price ?? (values.priceMinor === undefined ? '' : formatPrice(values.priceMinor));
+export function labCataloguePage(context, { rows, q, active, today, page, hasNext, editing, values, error, notice }) {
+  const price = values.price ?? (values.currentPrice == null ? '' : formatPrice(values.currentPrice));
   const items = rows.map(test => `<tr>
     <td><strong>${escape(test.name)}</strong></td><td>${escape(test.code)}</td>
-    <td>${formatPrice(test.priceMinor)}</td><td>${accountStatus(test.active)}</td>
+    <td>${test.currentPrice == null ? 'Scheduled' : formatPrice(test.currentPrice)}</td><td>${accountStatus(test.active)}</td>
     <td><a class="button compact secondary" href="/lab-tests/${test._id}/edit" aria-label="Edit ${escape(test.name)}">Edit</a></td>
   </tr>`).join('');
   return layout({ ...context, title: 'Lab tests', active: '/lab-tests', content: `
@@ -663,21 +668,31 @@ export function labCataloguePage(context, { rows, q, page, hasNext, editing, val
           ${editing ? `<input type="hidden" name="revision" value="${escape(values.revision)}">` : ''}
           <label>Test name<input name="name" value="${escape(values.name)}" maxlength="120" required></label>
           <label>Test code<input name="code" value="${escape(values.code)}" minlength="2" maxlength="24" required></label>
+          <label>Category<input name="category" maxlength="100" value="${escape(values.category)}"></label>
+          <label>Sample type<input name="sampleType" maxlength="80" value="${escape(values.sampleType)}"></label>
+          <label>Measurement unit<input name="measurementUnit" maxlength="60" value="${escape(values.measurementUnit)}"></label>
+          <label>Reference range<input name="referenceRange" maxlength="200" value="${escape(values.referenceRange)}"></label>
+          <label>Turnaround time (minutes)<input name="turnaroundMinutes" inputmode="numeric" maxlength="6" value="${escape(values.turnaroundMinutes)}"></label>
+          <label>Description<textarea name="description" maxlength="600">${escape(values.description)}</textarea></label>
+          <label>Price effective date (EAT)<input type="date" name="effectiveOn" min="${today}" value="${escape(values.effectiveOn || today)}" required></label>
           <label>Price (TZS)<input name="price" inputmode="decimal" value="${escape(price)}" maxlength="13" required></label>
           ${editing ? `<label class="checkbox"><input name="active" type="checkbox" value="yes" ${values.active !== false ? 'checked' : ''}>Test active</label>` : ''}
           <div class="form-actions"><button class="button primary">Save test</button>
             ${editing ? '<a class="button secondary" href="/lab-tests">Cancel</a>' : ''}</div>
         </form>
+        ${values.priceHistory?.length ? `<h2>Price history</h2><ul>${[...values.priceHistory].reverse().map(entry =>
+          `<li>TZS ${formatPrice(entry.priceMinor)} from ${escape(entry.effectiveOn)} · ${escape(entry.actorName)}</li>`).join('')}</ul>` : ''}
       </section>
       <section class="panel list-panel">
         <form class="search-form list-search" action="/lab-tests" method="get">
-          <label>Find a test<input name="q" type="search" maxlength="120" value="${escape(q)}" placeholder="Test name or code"></label>
+          <label>Find a test<input name="q" type="search" maxlength="120" value="${escape(q)}" placeholder="Test name, code or category"></label>
+          <label>Status<select name="status"><option value="">All statuses</option><option value="active" ${active === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${active === 'inactive' ? 'selected' : ''}>Inactive</option></select></label>
           <button class="button secondary">Search</button>
         </form>
         ${items ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Laboratory tests"><table>
           <thead><tr><th scope="col">Test</th><th scope="col">Code</th><th scope="col">Price (TZS)</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
           <tbody>${items}</tbody></table></div>` : '<p class="empty">No laboratory tests found.</p>'}
-        ${pageLinks('/lab-tests', page, hasNext, q)}
+        ${pageLinks('/lab-tests', page, hasNext, q, { status: active })}
       </section>
     </div>` });
 }

@@ -21,3 +21,12 @@ export function formatPrice(value) {
 export function publishedResult(order) {
   return order.results.findLast(result => result.publishedAt);
 }
+
+export function effectiveLabPrice(test, date) {
+  const prices = test.priceHistory || [];
+  let current = null;
+  for (const price of prices) {
+    if (price.effectiveOn <= date && (!current || price.effectiveOn >= current.effectiveOn)) current = price;
+  }
+  return current?.priceMinor ?? (prices.length ? null : test.priceMinor);
+}

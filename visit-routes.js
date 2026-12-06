@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { availableDoctors, can } from './roles.js';
+import { effectiveLabPrice } from './laboratory.js';
 import { patientId, patientSearch } from './patients.js';
 import { consultationPage, errorPage, visitListPage, walkInPage } from './views.js';
 
@@ -141,12 +142,12 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     const { labTests, medicines } = await getDatabase();
     const active = { active: true };
     const [tests, products] = record.visit.status === 'closed' ? [[], []] : await Promise.all([
-      labTests.find(active, { projection: { code: 1, name: 1 } }).sort({ name: 1, _id: 1 }).toArray(),
+      labTests.find(active, { projection: { code: 1, name: 1, priceMinor: 1, priceHistory: 1 } }).sort({ name: 1, _id: 1 }).toArray(),
       medicines.find(active, { projection: { code: 1, name: 1, strength: 1, dosageForm: 1, stockUnit: 1 } })
         .sort({ name: 1, _id: 1 }).toArray(),
     ]);
     res.status(status).send(consultationPage(req.context, record, {
-      ...options, tests, products, orderId: new ObjectId().toString(), prescriptionId: new ObjectId().toString(),
+      ...options, tests: tests.map(test => ({ ...test, priceMinor: effectiveLabPrice(test, eatNow().slice(0, 10)) })).filter(test => test.priceMinor !== null), products, orderId: new ObjectId().toString(), prescriptionId: new ObjectId().toString(),
     }));
   }
 

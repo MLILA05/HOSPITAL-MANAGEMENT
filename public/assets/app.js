@@ -6,3 +6,22 @@ document.addEventListener('submit', event => {
 document.addEventListener('click', event => {
   if (event.target.closest('[data-print]')) window.print();
 });
+
+for (const form of document.querySelectorAll('[data-lab-order]')) {
+  const filter = form.querySelector('[data-test-filter]');
+  const choices = [...form.querySelectorAll('[data-test-choice]')];
+  const output = form.querySelector('[data-test-total]');
+  form.addEventListener('change', () => {
+    const total = choices.reduce((sum, choice) => {
+      const input = choice.querySelector('input');
+      return sum + (input.checked ? BigInt(input.dataset.priceMinor) : 0n);
+    }, 0n);
+    output.value = 'TZS ' + (total / 100n) + '.' + String(total % 100n).padStart(2, '0');
+  });
+  filter.addEventListener('input', () => {
+    const query = filter.value.trim().toLowerCase();
+    for (const choice of choices) {
+      choice.hidden = !choice.querySelector('input').checked && !choice.textContent.toLowerCase().includes(query);
+    }
+  });
+}

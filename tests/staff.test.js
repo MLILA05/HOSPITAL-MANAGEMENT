@@ -530,6 +530,24 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal((await employeeBrowser.request('/appointments/' + bookedToday + '/status', { status: 'cancelled' })).location,
       '/appointments?notice=checked-in');
     assert.equal((await legacyDoctor.request('/visits/' + bookedToday + '/consultation')).status, 200);
+    const newConsultation = '/visits/' + bookedToday + '/consultation';
+    assert.equal((await admin.request('/lab-tests/' + labTestId, {
+      code: 'TEST1', name: 'Renamed Test', price: '3000', revision: '1', active: 'yes',
+    })).status, 303);
+    assert.equal((await admin.request('/lab-tests', { code: 'TEST2', name: 'Second Sample Test', price: '750' })).status, 303);
+    const secondTestId = (await labTests.findOne({ code: 'TEST2' }))._id.toString();
+    const formWithPrices = await legacyDoctor.request(newConsultation);
+    assert.match(formWithPrices.body, /TZS 3000\.00/);
+    assert.match(formWithPrices.body, /TZS 750\.00/);
+    const groupId = formWithPrices.body.match(/name="orderId" value="([a-f\d]{24})"/)[1];
+    const orderFields = { orderId: groupId, testId: [labTestId, secondTestId] };
+    const newOrderUrl = '/visits/' + bookedToday + '/lab-orders';
+    assert.equal((await legacyDoctor.request(newOrderUrl, orderFields)).status, 303);
+    assert.equal((await legacyDoctor.request(newOrderUrl, orderFields)).status, 303);
+    const newOrders = (await appointments.findOne({ _id: bookedToday })).visit.labOrders;
+    assert.equal(newOrders.length, 2);
+    assert.equal(newOrders.reduce((sum, item) => sum + item.priceMinor, 0), 375000);
+    assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.labOrders[0].priceMinor, 250075);
 
     assert.equal((await admin.request('/staff/' + employeeId, {
       ...employee, revision: '0', roles: ['receptionist'],

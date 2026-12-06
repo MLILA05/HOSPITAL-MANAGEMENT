@@ -206,7 +206,7 @@ registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, 
 registerPatientRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerVisitRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, eatNow });
 registerNursingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
-registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
+registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerPharmacyRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerReportRoutes(app, { getDatabase, signedIn, requirePermission, field, validDate, today });

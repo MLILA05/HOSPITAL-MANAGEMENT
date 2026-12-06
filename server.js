@@ -12,6 +12,7 @@ import { registerNursingRoutes } from './nursing-routes.js';
 import { registerLaboratoryRoutes } from './laboratory-routes.js';
 import { registerPharmacyRoutes } from './pharmacy-routes.js';
 import { registerBillingRoutes } from './billing-routes.js';
+import { registerReportRoutes } from './report-routes.js';
 import { patientSearch } from './patients.js';
 import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views.js';
 
@@ -206,6 +207,7 @@ registerNursingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf
 registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerPharmacyRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
+registerReportRoutes(app, { getDatabase, signedIn, requirePermission, field, validDate, today });
 
 async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
   const query = field(req.query.patientSearch).slice(0, 120);

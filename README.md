@@ -72,3 +72,12 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 - An administrator sets service prices under Service prices. A cashier opens Billing, finds a checked-in visit and selects unbilled services, lab orders or prescriptions. Each source can be billed once per visit. The medicine charge uses the prescribed quantity, and lab and medicine lines use the prices captured when they were ordered.
 - Invoices preserve the selected details and prices. Cashiers can record full or partial payments in TZS. Non-cash payments need a transaction reference. This release records payments already received by staff without connecting to a payment provider or changing clinical and dispensing access based on payment status.
 - Each payment issues its own printable receipt with the amount paid and the balance at the time of payment. Older receipts retain the original balance. Payment reversals, refunds and insurance are outside this phase.
+
+## Reports and exports
+
+- Administrators can open operational and financial reports. Cashiers can open financial reports. Report pages and downloads require the same permissions.
+- Operational reports cover daily and monthly patient registration, consultations, laboratory tests, medicine stock, expired batches and recorded staff workflow activity.
+- Financial reports cover daily and monthly revenue, outstanding invoices and payment history. Revenue is based on recorded payments. Outstanding invoices and stock are current snapshots.
+- Date filters are inclusive in East Africa Time. Monthly reports include the months covered by the selected dates, with partial months when the selection starts or ends mid-month.
+- Report pages support pagination. PDF and Excel downloads include the selected report period. A single export supports up to 5,000 rows and a 4 MiB response. Reports reject larger downloads without silently dropping rows.
+- The staff activity report draws on recorded workflow actions. It is separate from a formal system audit history.

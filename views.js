@@ -3,6 +3,7 @@ import { patientNumber } from './patients.js';
 import { vitalFields } from './nursing.js';
 import { formatPrice, labLabels, publishedResult } from './laboratory.js';
 import { invoiceLabels, invoiceNumber, paymentMethods, receiptNumber } from './billing.js';
+import { reportCell } from './reports.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -31,6 +32,7 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'medicines.manage') || can(user, 'pharmacy.inventory') ? navLink('/medicines', 'Medicines', active) : ''}
       ${can(user, 'billing.manage') ? navLink('/billing', 'Billing', active) : ''}
       ${can(user, 'services.manage') ? navLink('/services', 'Service prices', active) : ''}
+      ${can(user, 'reports.operations') || can(user, 'reports.finance') ? navLink('/reports', 'Reports', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
@@ -217,6 +219,9 @@ export function dashboardPage(context, metrics) {
   }
   if (can(user, 'visits.register') || can(user, 'consultations.record')) {
     actions.push(['', '/visits', 'View visits']);
+  }
+  if (can(user, 'reports.operations') || can(user, 'reports.finance')) {
+    actions.push(['', '/reports', 'View reports']);
   }
   return layout({ ...context, title: 'Dashboard', active: '/dashboard', content: `
     ${titleBlock(roleLabel(user), 'Signed in as ' + escape(user.name) + '.')}
@@ -1133,4 +1138,52 @@ export function receiptPage(context, invoice, payment) {
         <div><dt>Balance at receipt</dt><dd>${tzMoney(payment.balanceAfterMinor)}</dd></div>
       </dl>
     </section>` });
+}
+
+export function reportsPage(context, { key, options, definition, from, to, period, rows, page, hasNext, error }) {
+  const path = '/reports/' + key;
+  const params = definition.dated ? { from, to } : {};
+  const query = definition.dated ? '?' + new URLSearchParams(params) : '';
+  const pageUrl = value => escape(path + '?' + new URLSearchParams({ ...params, page: value }));
+  const filterGroup = permission => options.filter(([, item]) => item.permission === permission);
+  return layout({ ...context, title: definition.title, active: '/reports', content: `
+    ${titleBlock('Reports', 'Review hospital activity and download the reports available to you.')}
+    <div class="reports-grid">
+      <nav class="panel report-menu" aria-label="Available reports">
+        ${[['reports.operations','Operations'],['reports.finance','Finance']].map(([permission, label]) => {
+          const available = filterGroup(permission);
+          return available.length ? `<section><h2>${label}</h2>
+            ${available.map(([name, report]) => `<a href="/reports/${name}" ${name === key ? 'aria-current="page"' : ''}>${escape(report.title)}</a>`).join('')}
+          </section>` : '';
+        }).join('')}
+      </nav>
+      <section class="panel list-panel report-panel">
+        <div class="report-heading"><h2>${escape(definition.title)}</h2>
+          <p>${escape(definition.description)}</p>
+          ${period ? `<p class="cell-meta">${escape(period)}</p>` : ''}
+          ${error ? '' : `<div class="form-actions">
+            <a class="button secondary" href="${escape(path + '/export/pdf' + query)}">Download PDF</a>
+            <a class="button secondary" href="${escape(path + '/export/xlsx' + query)}">Download Excel</a>
+          </div>`}
+          ${flash(null, error)}
+          ${definition.dated ? `<form class="search-form report-filter" action="${path}" method="get">
+            <label>From date<input type="date" name="from" value="${escape(from)}" required></label>
+            <label>To date<input type="date" name="to" value="${escape(to)}" required></label>
+            <button class="button primary">Apply dates</button>
+          </form>` : ''}
+        </div>
+        ${error ? '' : rows.length ? `<div class="table-scroll report-table" tabindex="0" role="region" aria-label="${escape(definition.title)}">
+          <table><thead><tr>${definition.columns.map(({ title, type }) => `<th scope="col" class="${type !== 'text' ? 'numeric' : ''}">${escape(title)}</th>`).join('')}</tr></thead>
+          <tbody>${rows.map(row => '<tr>' + row.map((value, index) => {
+            const type = definition.columns[index].type;
+            return `<td class="${type !== 'text' ? 'numeric' : ''}">${escape(reportCell(value, type))}</td>`;
+          }).join('') + '</tr>').join('')}</tbody></table>
+        </div>` : '<p class="empty">No records for this report.</p>'}
+        ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Report pages">
+          ${page > 1 ? `<a class="button secondary" href="${pageUrl(page - 1)}">Previous</a>` : ''}
+          <span>Page ${page}</span>
+          ${hasNext ? `<a class="button secondary" href="${pageUrl(page + 1)}">Next</a>` : ''}
+        </nav>` : ''}
+      </section>
+    </div>` });
 }

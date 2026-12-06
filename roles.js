@@ -11,13 +11,13 @@ export const roleNames = Object.freeze({
 export const roles = Object.keys(roleNames);
 
 const grants = {
-  admin: ['staff.manage', 'departments.manage', 'operations.summary', 'laboratory.catalog', 'medicines.manage', 'services.manage'],
+  admin: ['staff.manage', 'departments.manage', 'operations.summary', 'laboratory.catalog', 'medicines.manage', 'services.manage', 'reports.operations', 'reports.finance'],
   receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage', 'visits.register', 'nursing.assign'],
   doctor: ['appointments.assigned', 'patients.assigned', 'consultations.record', 'laboratory.order', 'prescriptions.issue'],
   nurse: ['nursing.record'],
   lab_technician: ['laboratory.process'],
   pharmacist: ['pharmacy.inventory', 'pharmacy.dispense'],
-  cashier: ['billing.manage', 'payments.receive'],
+  cashier: ['billing.manage', 'payments.receive', 'reports.finance'],
 };
 
 export function userRoles(user) {

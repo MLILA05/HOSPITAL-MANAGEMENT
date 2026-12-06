@@ -3,12 +3,15 @@ import { randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
 import { ObjectId } from 'mongodb';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import ExcelJS from 'exceljs';
 import { hashPassword } from '../auth.js';
 
 const initialPassword = 'Test-initial-password';
 const newPassword = 'Test-personal-password';
 
-test('hospital workflows enforce role-based access through payment receipts', async () => {
+test('hospital workflows enforce role-based access through reporting and exports', async () => {
   process.env.MONGODB_URI = process.env.HMS_TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
   process.env.MONGODB_DATABASE = 'hms_test_' + randomUUID().replaceAll('-', '');
   process.env.SECURE_COOKIES = 'false';
@@ -57,6 +60,15 @@ test('hospital workflows enforce role-based access through payment receipts', as
       }
       return {
         request,
+        async download(path) {
+          const response = await fetch(base + path, {
+            redirect: 'manual', headers: { Cookie: [...cookies.values()].join('; ') },
+          });
+          return {
+            status: response.status, type: response.headers.get('content-type'),
+            disposition: response.headers.get('content-disposition'), data: Buffer.from(await response.arrayBuffer()),
+          };
+        },
         async login(username, password = initialPassword) {
           await request('/login');
           return request('/login', { username, password });
@@ -450,6 +462,56 @@ test('hospital workflows enforce role-based access through payment receipts', as
     assert.equal(await payments.countDocuments({ invoiceId: paid._id }), 2);
     assert.match((await cashier.request(receiptPath)).body, /5751\.50/);
     assert.match((await cashier.request('/dashboard')).body, /TZS 8252\.00/);
+
+    assert.equal((await employeeBrowser.request('/reports')).status, 403);
+    assert.equal((await cashier.request('/reports')).location, '/reports/daily-revenue');
+    assert.equal((await cashier.request('/reports/laboratory')).status, 403);
+    assert.equal((await cashier.request('/reports/daily-patients/export/xlsx')).status, 403);
+    assert.equal((await admin.request('/reports')).location, '/reports/daily-patients');
+    const reportDate = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const period = '?' + new URLSearchParams({ from: reportDate, to: reportDate });
+    const reportExpectations = {
+      'daily-patients': /Registered patients/,
+      'monthly-patients': /Month \(EAT\)/,
+      consultations: /Existing Doctor/,
+      laboratory: /Sample Laboratory Test/,
+      stock: /Sample Medicine/,
+      expired: /QA-OLD/,
+      'daily-revenue': /8252\.00/,
+      'monthly-revenue': /8252\.00/,
+      outstanding: /No records for this report/,
+      payments: /RCT-/,
+      'staff-activity': /Payment received/,
+    };
+    for (const [key, expected] of Object.entries(reportExpectations)) {
+      const report = await admin.request('/reports/' + key + period);
+      assert.equal(report.status, 200, 'Report failed: ' + key + '\n' + report.body.slice(0, 400));
+      assert.match(report.body, expected);
+      assert.doesNotMatch(report.body, /Sample diagnosis|Corrected result|SAMPLE-MOBILE-REF/);
+    }
+    assert.equal((await admin.request('/reports/payments?from=2099-01-01&to=2020-01-01')).status, 400);
+    assert.equal((await admin.request('/reports/unknown')).status, 404);
+    const paymentExports = await cashier.download('/reports/daily-revenue/export/xlsx' + period);
+    assert.equal(paymentExports.status, 200);
+    assert.match(paymentExports.type, /spreadsheetml/);
+    assert.match(paymentExports.disposition, /hospital-daily-revenue/);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(paymentExports.data);
+    const sheet = workbook.getWorksheet('Report');
+    assert.equal(sheet.getCell('B2').value, 'Daily revenue');
+    assert.equal(sheet.getCell('C7').value, 2);
+    assert.equal(sheet.getCell('D7').value, 8252);
+    const pdf = await cashier.download('/reports/daily-revenue/export/pdf' + period);
+    assert.equal(pdf.status, 200);
+    assert.match(pdf.type, /application\/pdf/);
+    assert.equal(pdf.data.subarray(0, 5).toString(), '%PDF-');
+    assert.equal((pdf.data.toString('latin1').match(/\/Type \/Page\b/g) || []).length, 1);
+    if (process.env.HMS_REPORT_TEST_OUTPUT) {
+      const target = process.env.HMS_REPORT_TEST_OUTPUT;
+      await mkdir(target, { recursive: true });
+      await writeFile(join(target, 'daily-revenue.xlsx'), paymentExports.data);
+      await writeFile(join(target, 'daily-revenue.pdf'), pdf.data);
+    }
 
     const original = await appointments.findOne({ reason: 'Test Appointment' });
     const today = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);

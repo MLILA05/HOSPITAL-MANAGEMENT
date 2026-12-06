@@ -1,0 +1,33 @@
+import { MongoClient } from 'mongodb';
+
+export const roles = ['admin', 'receptionist', 'doctor'];
+
+export async function connectDatabase() {
+  const client = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
+    serverSelectionTimeoutMS: 5000,
+  });
+  try {
+    await client.connect();
+    const database = client.db(process.env.MONGODB_DATABASE || 'hospital_management');
+    const staff = database.collection('staff');
+    const sessions = database.collection('sessions');
+    const patients = database.collection('patients');
+    const appointments = database.collection('appointments');
+
+    await Promise.all([
+      staff.createIndex({ username: 1 }, { unique: true }),
+      sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+      appointments.createIndex({ doctorId: 1, date: 1, time: 1 }, {
+        unique: true,
+        partialFilterExpression: { status: 'approved' },
+        name: 'approved_doctor_slot',
+      }),
+      appointments.createIndex({ date: -1, time: -1, _id: -1 }),
+      appointments.createIndex({ doctorId: 1, date: -1, time: -1, _id: -1 }),
+    ]);
+    return { client, staff, sessions, patients, appointments };
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+}

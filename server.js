@@ -1,0 +1,281 @@
+import express from 'express';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { ObjectId } from 'mongodb';
+import { connectDatabase } from './database.js';
+import { token, verifyPassword } from './auth.js';
+import { appointmentList, errorPage, loginPage, newAppointmentPage, patientPage } from './views.js';
+
+const staffRoles = new Set(['admin', 'receptionist']);
+const statuses = ['pending', 'approved', 'cancelled'];
+const slotTimes = Array.from({ length: 20 }, (_, index) =>
+  String(8 + Math.floor(index / 2)).padStart(2, '0') + ':' + (index % 2 ? '30' : '00'));
+const sessionDuration = 8 * 60 * 60 * 1000;
+const loginWindow = 15 * 60 * 1000;
+const attempts = new Map();
+const field = (value, max = 120) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
+const id = value => /^[a-f0-9]{24}$/i.test(value) ? new ObjectId(value) : null;
+const search = value => new RegExp(RegExp.escape(value), 'i');
+const hash = value => createHash('sha256').update(value).digest('hex');
+const tokenPattern = /^[a-f0-9]{64}$/;
+const eatNow = () => new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+const today = () => eatNow().slice(0, 10);
+const isFuture = (date, time) => date + 'T' + time > eatNow().slice(0, 16);
+
+function validDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    new Date(value + 'T00:00:00Z').toJSON()?.slice(0, 10) === value;
+}
+
+function cookie(req, name) {
+  return req.get('cookie')?.split(';').map(part => part.trim())
+    .find(part => part.startsWith(name + '='))?.slice(name.length + 1) || '';
+}
+
+function sameToken(left, right) {
+  return tokenPattern.test(left) && tokenPattern.test(right) &&
+    timingSafeEqual(Buffer.from(left), Buffer.from(right));
+}
+
+const cookieOptions = {
+  httpOnly: true, sameSite: 'lax', secure: process.env.VERCEL === '1' || process.env.SECURE_COOKIES === 'true', path: '/',
+};
+const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+  });
+  next();
+});
+app.use('/assets', express.static(fileURLToPath(new URL('./public/assets/', import.meta.url)), {
+  index: false,
+}));
+app.use(express.urlencoded({ extended: false, limit: '12kb', parameterLimit: 20 }));
+
+let databasePromise;
+let staff, sessions, patients, appointments;
+
+function getDatabase() {
+  databasePromise ??= connectDatabase().then(database => {
+    ({ staff, sessions, patients, appointments } = database);
+    return database;
+  }).catch(error => {
+    databasePromise = undefined;
+    throw error;
+  });
+  return databasePromise;
+}
+
+app.use(async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  req.context = {};
+  await getDatabase();
+  const raw = cookie(req, 'hms_session');
+  if (tokenPattern.test(raw)) {
+    const session = await sessions.findOne({ _id: hash(raw), expiresAt: { $gt: new Date() } });
+    if (session) {
+      const user = await staff.findOne({ _id: session.staffId }, { projection: { name: 1, role: 1 } });
+      if (user) req.context = { user, csrf: session.csrf, sessionId: session._id };
+    }
+  }
+  next();
+});
+
+function reject(res, context, status, title, description) {
+  return res.status(status).send(errorPage(context, title, description));
+}
+
+function signedIn(req, res, next) {
+  if (!req.context.user) return res.redirect(303, '/login');
+  next();
+}
+
+function canManage(req, res, next) {
+  if (!staffRoles.has(req.context.user.role)) {
+    return reject(res, req.context, 403, 'Access denied', 'Your account cannot make this change.');
+  }
+  next();
+}
+
+function checkCsrf(req, res, next) {
+  if (!sameToken(field(req.body?.csrf, 64), req.context.csrf || '')) {
+    return reject(res, req.context, 403, 'Request could not be verified', 'Return to the form and try again.');
+  }
+  next();
+}
+
+app.get('/', (req, res) => res.redirect(303, req.context.user ? '/appointments' : '/login'));
+app.get('/login', (req, res) => {
+  if (req.context.user) return res.redirect(303, '/appointments');
+  const csrf = token();
+  res.cookie('hms_login', csrf, { ...cookieOptions, maxAge: sessionDuration });
+  res.send(loginPage({ csrf }));
+});
+
+app.post('/login', async (req, res) => {
+  const csrf = cookie(req, 'hms_login');
+  if (!sameToken(field(req.body?.csrf, 64), csrf)) {
+    return reject(res, req.context, 403, 'Request could not be verified', 'Open the sign-in page and try again.');
+  }
+  const username = field(req.body.username, 40).toLowerCase();
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  const now = Date.now();
+  for (const [key, attempt] of attempts) {
+    if (attempt.expiresAt <= now) attempts.delete(key);
+  }
+  const key = req.ip;
+  const attempt = attempts.get(key) || { count: 0, expiresAt: now + loginWindow };
+  if (attempt.count >= 20) {
+    return res.status(429).send(loginPage({ csrf, username, error: 'Too many sign-in attempts. Try again later.' }));
+  }
+  if (!/^[a-z0-9._-]{3,40}$/.test(username) || !password || password.length > 128) {
+    return res.status(400).send(loginPage({ csrf, username, error: 'Enter a valid username and password.' }));
+  }
+  attempt.count += 1;
+  attempts.set(key, attempt);
+  const user = await staff.findOne({ username });
+  if (!await verifyPassword(password, user?.passwordHash)) {
+    return res.status(401).send(loginPage({ csrf, username, error: 'The username or password is incorrect.' }));
+  }
+  attempts.delete(key);
+  const raw = token();
+  await sessions.insertOne({ _id: hash(raw), staffId: user._id, csrf: token(), expiresAt: new Date(now + sessionDuration) });
+  if (req.context.sessionId) await sessions.deleteOne({ _id: req.context.sessionId });
+  res.clearCookie('hms_login', cookieOptions);
+  res.cookie('hms_session', raw, { ...cookieOptions, maxAge: sessionDuration });
+  res.redirect(303, '/appointments');
+});
+
+app.post('/logout', signedIn, checkCsrf, async (req, res) => {
+  await sessions.deleteOne({ _id: req.context.sessionId });
+  res.clearCookie('hms_session', cookieOptions);
+  res.redirect(303, '/login');
+});
+
+app.get('/patients/new', signedIn, canManage, (req, res) => {
+  res.send(patientPage(req.context, { today: today() }));
+});
+
+app.post('/patients', signedIn, canManage, checkCsrf, async (req, res) => {
+  const values = {
+    name: field(req.body.name), dateOfBirth: field(req.body.dateOfBirth, 10), phone: field(req.body.phone, 25),
+  };
+  const phone = values.phone.replace(/[\s()-]/g, '');
+  if (values.name.length < 2 || values.name.length > 120 ||
+      !validDate(values.dateOfBirth) || values.dateOfBirth < '1900-01-01' || values.dateOfBirth > today() ||
+      !/^\+?\d{7,15}$/.test(phone)) {
+    return res.status(400).send(patientPage(req.context, {
+      values, today: today(), error: 'Enter a full name, a valid date of birth and a telephone number.',
+    }));
+  }
+  const result = await patients.insertOne({ ...values, phone, createdAt: new Date(), registeredBy: req.context.user._id });
+  res.redirect(303, '/appointments/new?registered=' + result.insertedId);
+});
+
+async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
+  const query = field(req.query.patientSearch).slice(0, 120);
+  const selectedId = id(values.patientId || '');
+  const criteria = query ? { $or: [{ name: search(query) }, { phone: search(query.replace(/[\s()-]/g, '') || query) }] } : {};
+  const [matches, selected, doctors] = await Promise.all([
+    patients.find(criteria).sort({ _id: -1 }).limit(30).toArray(),
+    selectedId ? patients.findOne({ _id: selectedId }) : null,
+    staff.find({ role: 'doctor' }, { projection: { name: 1 } }).sort({ name: 1 }).toArray(),
+  ]);
+  if (selected && !matches.some(patient => patient._id.equals(selected._id))) matches.unshift(selected);
+  res.status(status).send(newAppointmentPage(req.context, {
+    patients: matches, doctors, values, query, error, message, today: today(), slots: slotTimes,
+  }));
+}
+
+app.get('/appointments/new', signedIn, canManage, (req, res) => {
+  const registered = id(field(req.query.registered, 24));
+  return renderAppointmentForm(req, res, registered
+    ? { values: { patientId: registered.toString() }, message: 'Patient record saved.' } : {});
+});
+
+app.post('/appointments', signedIn, canManage, checkCsrf, async (req, res) => {
+  const values = {
+    patientId: field(req.body.patientId, 24), doctorId: field(req.body.doctorId, 24),
+    date: field(req.body.date, 10), time: field(req.body.time, 5), reason: field(req.body.reason, 500),
+  };
+  const patientId = id(values.patientId);
+  const doctorId = id(values.doctorId);
+  const fail = error => renderAppointmentForm(req, res, { values, error, status: 400 });
+  if (!patientId || !doctorId || !validDate(values.date) || !slotTimes.includes(values.time) ||
+      !isFuture(values.date, values.time) || !values.reason || values.reason.length > 500) {
+    return fail('Select a patient, a doctor and a future appointment time, then enter the reason for the visit.');
+  }
+  const [patient, doctor] = await Promise.all([
+    patients.findOne({ _id: patientId }), staff.findOne({ _id: doctorId, role: 'doctor' }),
+  ]);
+  if (!patient || !doctor) return fail('Select a registered patient and an available doctor account.');
+  await appointments.insertOne({
+    ...values, patientId, doctorId, patientName: patient.name, doctorName: doctor.name,
+    status: 'pending', createdAt: new Date(), createdBy: req.context.user._id,
+  });
+  res.redirect(303, '/appointments?notice=submitted');
+});
+
+app.get('/appointments', signedIn, async (req, res) => {
+  const query = field(req.query.q).slice(0, 120);
+  const status = statuses.includes(req.query.status) ? req.query.status : '';
+  const requestedPage = Number(field(req.query.page, 8));
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 100000 ? requestedPage : 1;
+  const criteria = {};
+  if (req.context.user.role === 'doctor') criteria.doctorId = req.context.user._id;
+  if (status) criteria.status = status;
+  if (query) criteria.$or = [{ patientName: search(query) }, { doctorName: search(query) }, { date: search(query) }];
+  const items = await appointments.find(criteria).sort({ date: -1, time: -1, _id: -1 })
+    .skip((page - 1) * 20).limit(21).toArray();
+  const notices = new Map([
+    ['submitted', 'Appointment request submitted.'], ['approved', 'Appointment approved.'],
+    ['cancelled', 'Appointment cancelled.'], ['conflict', 'This doctor already has an approved appointment at that time.'],
+    ['past', 'That appointment time has passed. Cancel the request and submit a new one if needed.'],
+    ['stale', 'The appointment status changed. Review the current status and try again if needed.'],
+  ]);
+  const code = req.query.notice;
+  const notice = notices.get(code);
+  res.send(appointmentList(req.context, {
+    items: items.slice(0, 20), query, status, page, hasNext: items.length > 20 && page < 100000,
+    ...(['conflict', 'past', 'stale'].includes(code) ? { error: notice } : { notice }),
+  }));
+});
+
+app.post('/appointments/:id/status', signedIn, canManage, checkCsrf, async (req, res) => {
+  const appointmentId = id(req.params.id);
+  const status = req.body.status;
+  if (!appointmentId || !['approved', 'cancelled'].includes(status)) {
+    return reject(res, req.context, 400, 'Invalid request', 'Select a valid appointment and status.');
+  }
+  const appointment = await appointments.findOne({ _id: appointmentId });
+  if (!appointment) return reject(res, req.context, 404, 'Appointment not found', 'Open the appointment list and try again.');
+  if (status === 'approved' && !isFuture(appointment.date, appointment.time)) {
+    return res.redirect(303, '/appointments?notice=past');
+  }
+  const allowed = status === 'approved' ? ['pending'] : ['pending', 'approved'];
+  try {
+    const result = await appointments.updateOne({ _id: appointmentId, status: { $in: allowed } }, {
+      $set: { status, updatedAt: new Date(), updatedBy: req.context.user._id },
+    });
+    res.redirect(303, '/appointments?notice=' + (result.modifiedCount ? status : 'stale'));
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    res.redirect(303, '/appointments?notice=conflict');
+  }
+});
+
+app.use((req, res) => reject(res, req.context, 404, 'Page not found', 'Check the address or return to the system.'));
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error.status === 400 || error.status === 413) {
+    return reject(res, req.context, error.status, 'Invalid request', 'Return to the form and check the information you entered.');
+  }
+  console.error(error.name, error.code || '', error.message);
+  reject(res, req.context, 500, 'Something went wrong', 'Please try again.');
+});
+
+export { getDatabase };
+export default app;

@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.vercel/
+output/
+WhatsApp voice note - draft transcript.txt

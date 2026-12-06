@@ -8,7 +8,7 @@ const pageSize = 20;
 const id = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
 const queueProjection = {
   patientId: 1, patientName: 1, doctorName: 1, date: 1, time: 1, kind: 1,
-  'visit.status': 1, 'visit.openedAt': 1, 'visit.closedAt': 1,
+  'visit.status': 1, 'visit.openedAt': 1, 'visit.closedAt': 1, 'visit.nurse.name': 1,
 };
 
 export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, eatNow }) {
@@ -39,7 +39,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     const rows = await appointments.find(criteria, { projection: { ...queueProjection, doctorId: 1 } })
       .sort({ 'visit.openedAt': -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     const notices = new Map([
-      ['checked-in', 'Patient checked in.'], ['walk-in', 'Walk-in visit registered.'],
+      ['checked-in', 'Patient checked in.'], ['nurse-assigned', 'Nurse assigned to the visit.'], ['walk-in', 'Walk-in visit registered.'],
       ['already-checked-in', 'This appointment already has a visit.'],
       ['unavailable', 'Only an approved appointment for today can be checked in.'],
     ]);

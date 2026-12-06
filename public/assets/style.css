@@ -129,3 +129,10 @@ legend { font-size: .92rem; font-weight: 650; }
 .consultation-meta { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .consultation-notes dt { font-weight: 700; margin-top: 12px; }
 .consultation-notes dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.nursing-history { margin-top: 18px; }
+.assessment-history { list-style: none; margin: 0; padding: 0; }
+.assessment-history li { border-top: 1px solid var(--line); padding-block: 12px; }
+.assessment-history h3 { margin: 0; font-size: 1rem; }
+.assessment-history h3 .cell-meta { font-weight: 400; }
+.assessment-observations { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

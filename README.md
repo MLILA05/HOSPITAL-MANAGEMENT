@@ -18,7 +18,7 @@ A staff web application for registering patients and managing appointment reques
 
 - Administrators manage departments and staff and view operational totals. Administrator accounts are provisioned through the operator command. An administrator role by itself does not grant permission to register patients or manage appointments.
 - A staff account can have more than one operational role. New staff created through the website must replace their initial password before continuing. Deactivation or a role change invalidates existing sessions.
-- Nurse, laboratory technician, pharmacist and cashier accounts can sign in to their dashboards. Their department workflows are for later phases.
+- Nurses can open their assigned visits and record assessments. Laboratory technician, pharmacist and cashier accounts can sign in to their dashboards. Their department workflows are for later phases.
 - Existing accounts continue to work with their current passwords. Passwords created or changed in this release use bcrypt.
 
 ## Appointment workflow
@@ -47,3 +47,9 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 - The visit queue shows Waiting, In consultation and Closed. Reception can track the status. Only the assigned doctor can read or enter the consultation notes.
 - Save notes to keep a consultation in progress. Closing it requires symptoms, diagnosis and a treatment plan. Closed notes are read-only.
 - The visit is stored with its appointment in one MongoDB document. Walk-ins use the same storage without reserving a booking slot. This allows check-in and cancellation to compete atomically and leaves earlier bookings compatible. Each consultation has an edit revision so concurrent updates cannot silently overwrite notes.
+
+## Nursing
+
+- Reception can assign or change the nurse from an open visit. One nurse is assigned at a time. Previous assessments retain the recording nurse's name and timestamp.
+- The nurse opens Nursing to record blood pressure, temperature, pulse, breathing rate, oxygen saturation, weight, height or observations. Record only the measurements that were taken.
+- Assessments are added to the history as separate entries. The assigned doctor sees them on the consultation page. Reception can see the assignment and visit status. A closed visit keeps assessments available for review by authorised users.

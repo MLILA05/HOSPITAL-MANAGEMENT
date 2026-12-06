@@ -1,5 +1,6 @@
 import { can, roleNames, roles, userRoles } from './roles.js';
 import { patientNumber } from './patients.js';
+import { vitalFields } from './nursing.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -21,6 +22,7 @@ function layout({ title, active, user, csrf, content }) {
       ${navLink('/dashboard', 'Dashboard', active)}
       ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
       ${can(user, 'visits.register') || can(user, 'consultations.record') ? navLink('/visits', 'Visits', active) : ''}
+      ${can(user, 'nursing.record') ? navLink('/nursing', 'Nursing', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
@@ -195,6 +197,7 @@ export function dashboardPage(context, metrics) {
     ['patients.register', '/patients/new', 'Register patient'],
     ['patients.directory', '/patients', 'Find a patient'],
     ['appointments.manage', '/appointments/new', 'New appointment'],
+    ['nursing.record', '/nursing', 'View assigned patients'],
   ].filter(([permission]) => can(user, permission));
   if (can(user, 'appointments.manage') || can(user, 'appointments.assigned')) {
     actions.push(['', '/appointments', 'View appointments']);
@@ -203,7 +206,6 @@ export function dashboardPage(context, metrics) {
     actions.push(['', '/visits', 'View visits']);
   }
   const upcoming = {
-    nurse: 'Nursing and vital signs',
     lab_technician: 'Laboratory orders and results',
     pharmacist: 'Prescriptions and pharmacy stock',
     cashier: 'Invoices and payments',
@@ -398,6 +400,8 @@ export function visitListPage(context, { rows, clinical, reception, status, quer
     <td><strong><a href="/patients/${record.patientId}">${escape(record.patientName)}</a></strong>
       <span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
     <td>${escape(record.doctorName)}</td>
+    ${reception ? `<td>${escape(record.visit.nurse?.name || 'Unassigned')}
+      ${record.visit.status !== 'closed' ? `<a class="cell-meta" href="/visits/${record._id}/nurse">${record.visit.nurse ? 'Change nurse' : 'Assign nurse'}</a>` : ''}</td>` : ''}
     <td>${record.kind === 'walk_in' ? 'Walk-in' : 'Appointment'}</td>
     <td>${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
     <td>${visitBadge(record.visit.status)}</td>
@@ -418,7 +422,7 @@ export function visitListPage(context, { rows, clinical, reception, status, quer
         <button class="button secondary">Search</button>
       </form>
       ${items ? `<div class="table-scroll" role="region" aria-label="Visit list" tabindex="0"><table>
-        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Type</th>
+        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th>${reception ? '<th scope="col">Nurse</th>' : ''}<th scope="col">Type</th>
           <th scope="col">Checked in</th><th scope="col">Status</th>${clinical ? '<th scope="col">Consultation</th>' : ''}</tr></thead>
         <tbody>${items}</tbody></table></div>` : '<p class="empty">No visits found.</p>'}
       ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Visit pages">
@@ -487,5 +491,100 @@ export function consultationPage(context, record, { values = record.visit.consul
           <button class="button primary" name="action" value="close" data-confirm="Close this consultation and make its notes read-only?">Close consultation</button>
         </div>
       </form>`}
+    </section>
+    <section class="panel form-panel nursing-history">
+      <h2>Nursing assessments</h2>
+      ${assessmentHistory(record.visit.assessments)}
+    </section>` });
+}
+
+function assessmentHistory(assessments = []) {
+  if (!assessments.length) return '<p>No nursing assessments recorded.</p>';
+  return `<ol class="assessment-history">${[...assessments].reverse().map(entry => `
+    <li>
+      <h3>${escape(entry.nurseName)} <span class="cell-meta">${visitDateTime.format(new Date(entry.recordedAt))} EAT</span></h3>
+      ${Object.keys(entry.vitals).length ? `<dl class="demographics">
+        ${vitalFields.filter(({ key }) => entry.vitals[key] !== undefined).map(({ key, label, unit }) =>
+          `<div><dt>${label}</dt><dd>${escape(entry.vitals[key])} ${unit}</dd></div>`).join('')}
+      </dl>` : ''}
+      ${entry.observations ? `<p class="assessment-observations"><strong>Observations.</strong> ${escape(entry.observations)}</p>` : ''}
+    </li>`).join('')}</ol>`;
+}
+
+export function nursingAssignmentPage(context, record, { nurses, error, selected }) {
+  const title = record.visit.nurse ? 'Change nurse' : 'Assign nurse';
+  return layout({ ...context, title, active: '/visits', content: `
+    ${titleBlock(title, escape(record.patientName) + ' · ' + patientNumber(record.patientId))}
+    <section class="panel form-panel">
+      ${flash(null, error)}
+      ${record.visit.nurse ? `<p>Currently assigned to <strong>${escape(record.visit.nurse.name)}</strong>.</p>` : ''}
+      <form method="post" action="/visits/${record._id}/nurse" class="stack">
+        ${csrfField(context.csrf)}
+        <input type="hidden" name="revision" value="${record.visit.nurse?.revision ?? 0}">
+        <label>Nurse<select name="nurseId" required>
+          <option value="">${nurses.length ? 'Select a nurse' : 'No active nurses found'}</option>
+          ${options(nurses, selected ?? record.visit.nurse?.staffId.toString(), nurse => nurse.name)}
+        </select></label>
+        <div class="form-actions">
+          <button class="button primary" ${nurses.length ? '' : 'disabled'}>Save assignment</button>
+          <a class="button secondary" href="/visits">Cancel</a>
+        </div>
+      </form>
+    </section>` });
+}
+
+export function nursingQueuePage(context, { rows, query, status, page, hasNext }) {
+  const pageUrl = value => escape('/nursing?' + new URLSearchParams({ q: query, status, page: value }));
+  return layout({ ...context, title: 'Nursing', active: '/nursing', content: `
+    ${titleBlock('Nursing', 'Review your assigned visits and record assessments.')}
+    <section class="panel list-panel">
+      <form class="search-form list-search" action="/nursing" method="get">
+        <label>Find an assigned patient<input name="q" type="search" value="${escape(query)}" placeholder="Name or patient number" maxlength="120"></label>
+        <label>Status<select name="status"><option value="">All statuses</option>
+          ${Object.entries(visitLabels).map(([value, label]) => `<option value="${value}" ${status === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></label>
+        <button class="button secondary">Search</button>
+      </form>
+      ${rows.length ? `<div class="table-scroll manage-table" role="region" aria-label="Assigned visits" tabindex="0"><table>
+        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Checked in</th><th scope="col">Status</th>
+          <th scope="col">Assessment</th></tr></thead>
+        <tbody>${rows.map(record => `<tr>
+          <td><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+          <td>${escape(record.doctorName)}</td><td>${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
+          <td>${visitBadge(record.visit.status)}</td>
+          <td><a class="button compact secondary" href="/nursing/${record._id}">${record.visit.status === 'closed' ? 'View record' : 'Open assessment'}</a></td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No assigned visits found.</p>'}
+      ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Nursing pages">
+        ${page > 1 ? `<a class="button secondary" href="${pageUrl(page - 1)}">Previous</a>` : ''}
+        <span>Page ${page}</span>
+        ${hasNext ? `<a class="button secondary" href="${pageUrl(page + 1)}">Next</a>` : ''}
+      </nav>` : ''}
+    </section>` });
+}
+
+export function nursingAssessmentPage(context, record, { entryKey, notice, error, values = {} }) {
+  const closed = record.visit.status === 'closed';
+  return layout({ ...context, title: 'Nursing assessment', active: '/nursing', content: `
+    ${titleBlock('Nursing assessment', escape(record.patientName) + ' · ' + patientNumber(record.patientId),
+      '<a class="button secondary" href="/nursing">Back to nursing</a>')}
+    <section class="panel form-panel">
+      ${flash(notice, error)}
+      <div class="consultation-meta">${visitBadge(record.visit.status)}<span>Doctor: ${escape(record.doctorName)}</span></div>
+      ${closed ? '<p>This visit is closed. Recorded assessments are available below.</p>' : `
+        <form class="form-grid" method="post" action="/nursing/${record._id}">
+          ${csrfField(context.csrf)}
+          <input type="hidden" name="entryKey" value="${escape(entryKey)}">
+          <input type="hidden" name="revision" value="${record.visit.nurse.revision}">
+          ${vitalFields.map(({ key, label, unit, whole }) =>
+            `<label>${label} (${unit})<input inputmode="${whole ? 'numeric' : 'decimal'}" type="text"
+              name="${key}" maxlength="10" value="${escape(values[key])}"></label>`).join('')}
+          <label class="wide">Nursing observations<textarea name="observations" rows="4" maxlength="2000">${escape(values.observations)}</textarea></label>
+          <p class="wide field-help">Enter the measurements taken or add an observation.</p>
+          <div class="form-actions wide"><button class="button primary">Save assessment</button></div>
+        </form>`}
+    </section>
+    <section class="panel form-panel nursing-history">
+      <h2>Recorded assessments</h2>
+      ${assessmentHistory(record.visit.assessments)}
     </section>` });
 }

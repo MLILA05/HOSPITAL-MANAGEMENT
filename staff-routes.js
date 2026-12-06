@@ -50,6 +50,14 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
         ['My upcoming appointments', appointments.countDocuments({ doctorId: user._id, date: { $gte: date }, status: 'approved' })],
         ['My waiting patients', appointments.countDocuments({ doctorId: user._id, 'visit.status': 'waiting' })],
       );
+    } else if (can(user, 'nursing.record')) {
+      const assigned = { 'visit.nurse.staffId': user._id };
+      metrics.push(
+        ['My assigned open visits', appointments.countDocuments({
+          ...assigned, 'visit.status': { $in: ['waiting', 'in_consultation'] },
+        })],
+        ['My assigned patients waiting', appointments.countDocuments({ ...assigned, 'visit.status': 'waiting' })],
+      );
     }
     const figures = await Promise.all(metrics.map(async ([label, count]) => [label, await count]));
     res.send(dashboardPage(req.context, figures));

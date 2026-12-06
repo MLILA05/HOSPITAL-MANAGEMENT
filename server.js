@@ -8,6 +8,7 @@ import { availableDoctors, can, userRoles } from './roles.js';
 import { registerStaffRoutes } from './staff-routes.js';
 import { registerPatientRoutes } from './patient-routes.js';
 import { registerVisitRoutes } from './visit-routes.js';
+import { registerNursingRoutes } from './nursing-routes.js';
 import { patientSearch } from './patients.js';
 import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views.js';
 
@@ -198,6 +199,7 @@ registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, 
 
 registerPatientRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerVisitRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, eatNow });
+registerNursingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 
 async function renderAppointmentForm(req, res, { values = {}, error, message, status = 200 } = {}) {
   const query = field(req.query.patientSearch).slice(0, 120);
@@ -254,7 +256,7 @@ app.get('/appointments', signedIn, requirePermission('appointments.manage', 'app
   if (!can(req.context.user, 'appointments.manage')) criteria.doctorId = req.context.user._id;
   if (status) criteria.status = status;
   if (query) criteria.$or = [{ patientName: search(query) }, { doctorName: search(query) }, { date: search(query) }];
-  const items = await appointments.find(criteria, { projection: { 'visit.consultation': 0 } }).sort({ date: -1, time: -1, _id: -1 })
+  const items = await appointments.find(criteria, { projection: { 'visit.consultation': 0, 'visit.assessments': 0 } }).sort({ date: -1, time: -1, _id: -1 })
     .skip((page - 1) * 20).limit(21).toArray();
   const notices = new Map([
     ['submitted', 'Appointment request submitted.'], ['approved', 'Appointment approved.'],

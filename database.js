@@ -29,6 +29,8 @@ export async function connectDatabase() {
       appointments.createIndex({ doctorId: 1, date: -1, time: -1, _id: -1 }),
       appointments.createIndex({ patientId: 1, date: -1, time: -1, _id: -1 }),
       appointments.createIndex({ patientId: 1, doctorId: 1, status: 1 }),
+      appointments.createIndex({ 'visit.nurse.staffId': 1, 'visit.openedAt': -1, _id: -1 },
+        { partialFilterExpression: { 'visit.nurse.staffId': { $exists: true } } }),
       appointments.createIndex({ 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
       appointments.createIndex({ doctorId: 1, 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
     ]);

@@ -12,9 +12,9 @@ export const roles = Object.keys(roleNames);
 
 const grants = {
   admin: ['staff.manage', 'departments.manage', 'operations.summary'],
-  receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage', 'visits.register'],
+  receptionist: ['patients.register', 'patients.directory', 'patients.update', 'appointments.manage', 'visits.register', 'nursing.assign'],
   doctor: ['appointments.assigned', 'patients.assigned', 'consultations.record'],
-  nurse: [],
+  nurse: ['nursing.record'],
   lab_technician: [],
   pharmacist: [],
   cashier: [],

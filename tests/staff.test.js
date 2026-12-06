@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
+import { ObjectId } from 'mongodb';
 import { hashPassword } from '../auth.js';
 
 const initialPassword = 'Test-initial-password';
 const newPassword = 'Test-personal-password';
 
-test('staff management, sign-in and role-based access', async () => {
+test('staff, patient, visit and nursing workflows enforce role-based access', async () => {
   process.env.MONGODB_URI = process.env.HMS_TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
   process.env.MONGODB_DATABASE = 'hms_test_' + randomUUID().replaceAll('-', '');
   process.env.SECURE_COOKIES = 'false';
@@ -25,6 +26,10 @@ test('staff management, sign-in and role-based access', async () => {
     const { insertedId: adminId } = await staff.insertOne({
       name: 'Administrator', username: 'testadmin', role: 'admin', passwordHash: await hashPassword(initialPassword),
     });
+    const { insertedIds: nurseIds } = await staff.insertMany([
+      { name: 'First Nurse', username: 'testnurse', roles: ['nurse'], passwordHash: legacyHash },
+      { name: 'Second Nurse', username: 'secondnurse', roles: ['nurse'], passwordHash: legacyHash },
+    ]);
 
     function browser() {
       const cookies = new Map();
@@ -172,6 +177,46 @@ test('staff management, sign-in and role-based access', async () => {
     assert.match((await legacyDoctor.request('/visits?status=waiting')).body, /Open consultation/);
     assert.match((await legacyDoctor.request(profilePath)).body, /Walk-in/);
     const consultPath = '/visits/' + intake + '/consultation';
+    const assignmentPath = '/visits/' + intake + '/nurse';
+    const nursingPath = '/nursing/' + intake;
+    const nurse = browser();
+    const secondNurse = browser();
+    assert.equal((await nurse.login('testnurse')).location, '/dashboard');
+    assert.equal((await secondNurse.login('secondnurse')).location, '/dashboard');
+    assert.match((await nurse.request('/nursing')).body, /No assigned visits found/);
+    assert.equal((await nurse.request(nursingPath)).status, 404);
+    assert.equal((await nurse.request(assignmentPath)).status, 403);
+    assert.equal((await admin.request('/nursing')).status, 403);
+    assert.equal((await employeeBrowser.request(nursingPath)).status, 403);
+    assert.match((await employeeBrowser.request(assignmentPath)).body, /First Nurse/);
+    assert.equal((await employeeBrowser.request(assignmentPath, { nurseId: doctorId, revision: '0' })).status, 400);
+    assert.equal((await employeeBrowser.request(assignmentPath, { nurseId: nurseIds[0], revision: '0' })).location,
+      '/visits?notice=nurse-assigned');
+    assert.match((await nurse.request('/nursing?q=' + patientNumber)).body, /Sample Patient Updated/);
+    assert.equal((await secondNurse.request(nursingPath)).status, 404);
+    const assessment = await nurse.request(nursingPath);
+    assert.doesNotMatch(assessment.body, /Sample walk-in reason/);
+    const entryKey = assessment.body.match(/name="entryKey" value="([a-f\d]{24})"/)[1];
+    const values = { entryKey, revision: '1', systolic: '120', diastolic: '80', temperature: '36.75',
+      pulse: '78', respiratoryRate: '16', oxygenSaturation: '98', weight: '64.6', height: '167', observations: 'Sample assessment <QA>' };
+    assert.equal((await nurse.request(nursingPath, { ...values, diastolic: '' })).status, 400);
+    assert.equal((await nurse.request(nursingPath, { ...values, oxygenSaturation: '101' })).status, 400);
+    const submissions = await Promise.all([nurse.request(nursingPath, values), nurse.request(nursingPath, values)]);
+    assert.ok(submissions.every(response => response.location === nursingPath + '?notice=saved'));
+    assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.assessments.length, 1);
+    assert.equal((await nurse.request(nursingPath, { ...values, pulse: '80' })).status, 409);
+    assert.match((await legacyDoctor.request(consultPath)).body, /Sample assessment &lt;QA&gt;/);
+    assert.doesNotMatch((await employeeBrowser.request('/visits')).body, /Sample assessment/);
+    assert.equal((await employeeBrowser.request(assignmentPath, { nurseId: nurseIds[1], revision: '0' })).status, 409);
+    assert.equal((await employeeBrowser.request(assignmentPath, { nurseId: nurseIds[1], revision: '1' })).location,
+      '/visits?notice=nurse-assigned');
+    assert.equal((await nurse.request(nursingPath)).status, 404);
+    const reassigned = await secondNurse.request(nursingPath);
+    assert.match(reassigned.body, /First Nurse/);
+    const nextEntry = reassigned.body.match(/name="entryKey" value="([a-f\d]{24})"/)[1];
+    assert.equal((await secondNurse.request(nursingPath, {
+      entryKey: nextEntry, revision: '2', observations: 'Second nursing observation',
+    })).location, nursingPath + '?notice=saved');
     assert.equal((await employeeBrowser.request(consultPath)).status, 404);
     assert.equal((await legacyDoctor.request(consultPath)).status, 200);
     assert.equal((await legacyDoctor.request(consultPath, { action: 'close', revision: '0' })).status, 400);
@@ -184,6 +229,11 @@ test('staff management, sign-in and role-based access', async () => {
       consultPath + '?notice=closed');
     const closed = await legacyDoctor.request(consultPath);
     assert.match(closed.body, /Sample diagnosis/);
+    assert.match(closed.body, /Second nursing observation/);
+    assert.doesNotMatch((await secondNurse.request(nursingPath)).body, /Sample diagnosis/);
+    assert.equal((await secondNurse.request(nursingPath, {
+      entryKey: nextEntry, revision: '2', observations: 'Second nursing observation',
+    })).status, 409);
     assert.doesNotMatch(closed.body, /name="diagnosis"/);
     assert.equal((await legacyDoctor.request(consultPath, { ...notes, action: 'save', revision: '2' })).status, 409);
     assert.doesNotMatch((await employeeBrowser.request('/visits?status=closed')).body, /Sample diagnosis/);
@@ -216,7 +266,7 @@ test('staff management, sign-in and role-based access', async () => {
       ...employee, revision: '1', roles: ['nurse'], active: 'yes',
     })).location, '/staff?notice=updated');
     assert.equal((await employeeBrowser.login(employee.username, newPassword)).location, '/dashboard');
-    assert.match((await employeeBrowser.request('/dashboard')).body, /Nursing and vital signs/);
+    assert.match((await employeeBrowser.request('/dashboard')).body, /View assigned patients/);
     assert.equal((await employeeBrowser.request('/appointments')).status, 403);
 
     assert.equal((await admin.request('/departments/' + departmentId, { name: 'Outpatient', code: 'OPD' })).location,

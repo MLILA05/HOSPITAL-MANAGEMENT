@@ -16,6 +16,7 @@ import { registerLaboratoryRoutes } from './laboratory-routes.js';
 import { registerPharmacyRoutes } from './pharmacy-routes.js';
 import { registerBillingRoutes } from './billing-routes.js';
 import { registerBillingRules } from './billing-rules.js';
+import { registerPriceManagement } from './price-management.js';
 import { registerConsultationFees } from './consultation-fees.js';
 import { registerReportRoutes } from './report-routes.js';
 import { patientSearch } from './patients.js';
@@ -210,7 +211,8 @@ registerVisitRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, 
 registerNursingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerPharmacyRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
-registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
+registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
+registerPriceManagement(app, { getDatabase, signedIn, requirePermission, field, today });
 registerBillingRules(app, { getDatabase, signedIn, requirePermission, checkCsrf, field });
 registerConsultationFees(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today });
 registerReportRoutes(app, { getDatabase, signedIn, requirePermission, field, validDate, today });

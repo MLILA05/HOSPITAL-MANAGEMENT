@@ -35,6 +35,7 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'services.manage') ? navLink('/services', 'Service prices', active) : ''}
       ${can(user, 'services.manage') ? navLink('/consultation-fees', 'Consultation fees', active) : ''}
       ${can(user, 'services.manage') ? navLink('/billing-rules', 'Billing rules', active) : ''}
+      ${can(user, 'services.manage') ? navLink('/price-management', 'Price management', active) : ''}
       ${can(user, 'reports.operations') || can(user, 'reports.finance') ? navLink('/reports', 'Reports', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
@@ -1006,11 +1007,11 @@ const tzMoney = amount => 'TZS ' + formatPrice(amount);
 const invoiceBadge = status => '<span class="badge ' + (status === 'paid' ? 'approved' : 'pending') + '">' +
   escape(invoiceLabels[status]) + '</span>';
 
-export function serviceCataloguePage(context, { rows, q, page, hasNext, editing, values, error, notice }) {
-  const price = values.price ?? (values.priceMinor === undefined ? '' : formatPrice(values.priceMinor));
+export function serviceCataloguePage(context, { rows, q, page, hasNext, editing, values, error, notice, today, units }) {
+  const price = values.price ?? (values.currentPrice == null ? '' : formatPrice(values.currentPrice));
   const items = rows.map(service => `<tr>
     <td><strong>${escape(service.name)}</strong></td><td>${escape(service.code)}</td><td>${escape(service.category)}</td>
-    <td>${formatPrice(service.priceMinor)}</td><td>${accountStatus(service.active)}</td>
+    <td>${service.currentPrice == null ? 'Scheduled' : formatPrice(service.currentPrice)}</td><td>${accountStatus(service.active)}</td>
     <td><a class="button compact secondary" href="/services/${service._id}/edit" aria-label="Edit ${escape(service.name)}">Edit</a></td>
   </tr>`).join('');
   return layout({ ...context, title: 'Service prices', active: '/services', content: `
@@ -1025,7 +1026,13 @@ export function serviceCataloguePage(context, { rows, q, page, hasNext, editing,
           <label>Service name<input name="name" maxlength="120" value="${escape(values.name)}" required></label>
           <label>Service code<input name="code" minlength="2" maxlength="24" value="${escape(values.code)}" required></label>
           <label>Category<input name="category" maxlength="80" value="${escape(values.category)}" required></label>
+          <label>Department (optional)<select name="departmentId"><option value="">Any department</option>
+            ${options(units.filter(unit => unit.active !== false || unit._id.toString() === values.departmentId), values.departmentId, unit => unit.name)}
+          </select></label>
+          <label>Description<textarea name="description" maxlength="600">${escape(values.description)}</textarea></label>
           <label>Price (TZS)<input inputmode="decimal" name="price" maxlength="13" value="${escape(price)}" required></label>
+          <label>Price effective date (EAT)<input type="date" name="effectiveOn" min="${today}"
+            value="${escape(values.effectiveOn || today)}" required></label>
           ${editing ? `<label class="checkbox"><input type="checkbox" name="active" value="yes" ${values.active !== false ? 'checked' : ''}>Service active</label>` : ''}
           <div class="form-actions"><button class="button primary">Save service</button>
             ${editing ? '<a class="button secondary" href="/services">Cancel</a>' : ''}</div>
@@ -1325,4 +1332,43 @@ export function billingRulesPage(context, rules, saved) {
         <div><button class="button primary">Save rules</button></div>
       </form>
     </section>` });
+}
+
+export function priceManagementPage(context, { sources, rows, q, kind, number, hasNext, today }) {
+  const toPage = page => escape('/price-management?' + new URLSearchParams({ q, kind, page }));
+  return layout({ ...context, title: 'Price management', active: '/price-management', content: `
+    ${titleBlock('Price management', 'Review recorded and scheduled price changes across the hospital catalogue.')}
+    <div class="reports-grid">
+      <nav class="panel report-menu" aria-label="Hospital configuration">
+        <h2>Hospital configuration</h2>
+        ${Object.values(sources).map(source => `<a href="${source.path}">${escape(source.label)}</a>`).join('')}
+        <a href="/billing-rules">Billing rules</a><a href="/price-management" aria-current="page">Price history</a>
+      </nav>
+      <section class="panel list-panel">
+        <form class="search-form list-search" method="get" action="/price-management">
+          <label>Find a catalogue item<input type="search" name="q" maxlength="120" value="${escape(q)}" placeholder="Name or code"></label>
+          <label>Catalogue<select name="kind"><option value="">All catalogues</option>
+            ${Object.entries(sources).map(([key, source]) =>
+              `<option value="${key}" ${key === kind ? 'selected' : ''}>${escape(source.label)}</option>`).join('')}
+          </select></label>
+          <button class="button secondary">Search</button>
+        </form>
+        ${rows.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Price history"><table>
+          <thead><tr><th scope="col">Catalogue item</th><th scope="col">Previous price</th><th scope="col">Recorded price</th>
+            <th scope="col">Effective date (EAT)</th><th scope="col">Recorded by</th><th scope="col">Recorded at (EAT)</th></tr></thead>
+          <tbody>${rows.map(row => `<tr>
+            <td><strong><a href="${sources[row.kind].path}/${row._id}/edit">${escape(row.name)}</a></strong><span class="cell-meta">${escape(sources[row.kind].label)}</span></td>
+            <td>${row.entries.previousPriceMinor == null ? '—' : tzMoney(row.entries.previousPriceMinor)}</td>
+            <td>${tzMoney(row.entries.priceMinor)}</td>
+            <td>${escape(row.entries.effectiveOn === '1900-01-01' ? 'Not recorded' : row.entries.effectiveOn || 'Not recorded')}
+              ${row.entries.effectiveOn > today ? '<span class="cell-meta">Scheduled</span>' : ''}</td>
+            <td>${escape(row.entries.actorName || 'Not recorded')}</td>
+            <td>${row.entries.recordedAt ? visitDateTime.format(new Date(row.entries.recordedAt)) : 'Not recorded'}</td>
+          </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No matching prices recorded.</p>'}
+        ${number > 1 || hasNext ? `<nav class="pagination" aria-label="Price history pages">
+          ${number > 1 ? `<a class="button secondary" href="${toPage(number - 1)}">Previous</a>` : ''}
+          <span>Page ${number}</span>${hasNext ? `<a class="button secondary" href="${toPage(number + 1)}">Next</a>` : ''}
+        </nav>` : ''}
+      </section>
+    </div>` });
 }

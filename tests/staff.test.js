@@ -626,6 +626,29 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal(finalMedicineInvoice.totalMinor, 20050);
     assert.deepEqual(finalMedicineInvoice.chargeKeys, ['dispense:' + gatedDispense.dispenseId]);
     assert.equal((await admin.request('/billing-rules', { revision: '1' })).status, 303);
+    assert.equal((await cashier.request('/price-management')).status, 403);
+    const fullHistory = await admin.request('/price-management');
+    assert.equal(fullHistory.status, 200);
+    for (const token of ['Sample Medicine', 'Renamed Test', 'General Consultation', 'Sample Consultation Fee']) {
+      assert.ok(fullHistory.body.includes(token), token);
+    }
+    const future = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+    const futureFields = { code: 'QA-FUTURE', name: 'Future Sample Service', category: 'Procedure',
+      departmentId, description: 'Sample service details', price: '45.25', effectiveOn: future };
+    assert.equal((await admin.request('/services', futureFields)).status, 303);
+    const { billingServices: serviceCatalogue } = await getDatabase();
+    const futureService = await serviceCatalogue.findOne({ code: 'QA-FUTURE' });
+    assert.doesNotMatch((await cashier.request(feeVisit)).body, /Future Sample Service/);
+    const serviceHistory = await admin.request('/price-management?kind=services&q=QA-FUTURE');
+    assert.match(serviceHistory.body, /Future Sample Service/);
+    assert.match(serviceHistory.body, /45\.25/);
+    assert.match(serviceHistory.body, /Scheduled/);
+    assert.doesNotMatch(serviceHistory.body, /Sample Medicine/);
+    assert.equal((await admin.request('/services/' + futureService._id, {
+      ...futureFields, effectiveOn: today, price: '40.00', active: 'yes', revision: '0',
+    })).status, 303);
+    assert.match((await cashier.request(feeVisit)).body, /Future Sample Service/);
+    assert.equal((await invoices.findOne({ _id: new ObjectId(invoiceId) })).totalMinor, 825200);
     assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.labOrders[0].priceMinor, 250075);
 
     assert.equal((await admin.request('/staff/' + employeeId, {

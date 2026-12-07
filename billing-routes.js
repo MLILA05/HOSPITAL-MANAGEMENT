@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { writeAudit } from './audit.js';
-import { parsePrice } from './laboratory.js';
+import { effectiveLabPrice as effectiveServicePrice, parsePrice } from './laboratory.js';
 import { invoiceLabels, paymentMethods, visitCharges } from './billing.js';
 import { patientId } from './patients.js';
 import { billingInvoicePage, billingListPage, billingVisitPage, errorPage, receiptPage, serviceCataloguePage } from './views.js';
@@ -30,7 +30,7 @@ function patientFilter(q) {
   return {};
 }
 
-export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field }) {
+export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, field, validDate, today }) {
   const manageServices = requirePermission('services.manage');
   const billing = requirePermission('billing.manage');
   const receive = requirePermission('payments.receive');
@@ -40,7 +40,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     res.status(409).send(errorPage(req.context, 'Billing record changed', message));
 
   async function showServices(req, res, { editing, values = {}, error, status = 200 } = {}) {
-    const { billingServices } = await getDatabase();
+    const { billingServices, departments } = await getDatabase();
     const q = field(req.query.q).slice(0, 120);
     const page = pageNumber(req.query.page);
     const pattern = q ? new RegExp(RegExp.escape(q), 'i') : null;
@@ -48,7 +48,9 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     const results = await billingServices.find(criteria).sort({ category: 1, name: 1, _id: 1 })
       .skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     res.status(status).send(serviceCataloguePage(req.context, {
-      editing, values, error, q, page, rows: results.slice(0, pageSize),
+      editing, values, error, q, page, today: today(),
+      units: await departments.find({}, { projection: { name: 1, active: 1 } }).sort({ name: 1 }).toArray(),
+      rows: results.slice(0, pageSize).map(item => ({ ...item, currentPrice: effectiveServicePrice(item, today()) })),
       hasNext: results.length > pageSize && page < 100000,
       notice: req.query.notice === 'saved' ? 'Service saved.' : '',
     }));
@@ -60,7 +62,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     const { billingServices } = await getDatabase();
     const service = _id && await billingServices.findOne({ _id });
     if (!service) return unavailable(req, res);
-    return showServices(req, res, { editing: _id, values: service });
+    return showServices(req, res, { editing: _id, values: { ...service, departmentId: service.departmentId?.toString(), currentPrice: effectiveServicePrice(service, today()) } });
   });
 
   async function saveService(req, res) {
@@ -69,24 +71,39 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     const values = {
       name: field(req.body.name, 120), code: field(req.body.code, 24).toUpperCase(),
       category: field(req.body.category, 80), price: field(req.body.price, 13),
+      description: field(req.body.description, 600), departmentId: field(req.body.departmentId, 24),
+      effectiveOn: field(req.body.effectiveOn, 10) || today(),
       revision: field(req.body.revision, 15), active: editing ? req.body.active === 'yes' : true,
     };
     const priceMinor = parsePrice(values.price);
     const fail = (error, status = 400) => showServices(req, res, { editing, values, error, status });
     if (!values.name || values.name.length > 120 || !/^[A-Z0-9_-]{2,24}$/.test(values.code) ||
-        !values.category || values.category.length > 80 || priceMinor === null) {
+        !values.category || values.category.length > 80 || priceMinor === null || values.description.length > 600 ||
+        !validDate(values.effectiveOn) || values.effectiveOn < today() || (values.departmentId && !id(values.departmentId))) {
       return fail('Enter a service name, code, category and valid price in TZS.');
     }
-    const { billingServices } = await getDatabase();
+    const { billingServices, departments } = await getDatabase();
+    const prior = editing && await billingServices.findOne({ _id: editing, revision: Number(values.revision) });
+    if (editing && (!/^\d{1,15}$/.test(values.revision) || !prior)) return conflict(req, res);
+    const departmentId = id(values.departmentId);
+    if (departmentId && !departmentId.equals(prior?.departmentId) &&
+        !await departments.findOne({ _id: departmentId, active: { $ne: false } })) {
+      return fail('Choose an active department.');
+    }
     const now = new Date();
-    const who = req.context.user._id;
-    const row = { name: values.name, code: values.code, category: values.category, priceMinor,
-      active: values.active, updatedAt: now, updatedBy: who };
+    const actor = req.context.user;
+    const row = { name: values.name, code: values.code, category: values.category, description: values.description,
+      departmentId, active: values.active, updatedAt: now, updatedBy: actor._id };
+    const previousPriceMinor = prior ? effectiveServicePrice(prior, values.effectiveOn) : null;
+    const entry = { priceMinor, previousPriceMinor, effectiveOn: values.effectiveOn,
+      actorId: actor._id, actorName: actor.name, recordedAt: now };
     try {
-      if (!editing) await billingServices.insertOne({ ...row, revision: 0, createdAt: now, createdBy: who });
+      if (!editing) await billingServices.insertOne({ ...row, priceHistory: [entry], revision: 0, createdAt: now, createdBy: actor._id });
       else {
-        if (!/^\d{1,15}$/.test(values.revision)) return conflict(req, res);
-        const result = await billingServices.updateOne({ _id: editing, revision: Number(values.revision) },
+        if (previousPriceMinor !== priceMinor) row.priceHistory = [...(prior.priceHistory || [{
+          priceMinor: prior.priceMinor, actorName: 'Legacy catalogue', effectiveOn: '1900-01-01',
+        }]), entry];
+        const result = await billingServices.updateOne({ _id: editing, revision: prior.revision },
           { $set: row, $inc: { revision: 1 } });
         if (!result.modifiedCount) return conflict(req, res);
       }
@@ -120,6 +137,12 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     }));
   });
 
+  function pricedServices(items) {
+    const date = today();
+    return items.map(item => ({ ...item, priceMinor: effectiveServicePrice(item, date) }))
+      .filter(item => item.priceMinor !== null);
+  }
+
   async function showVisit(req, res, _id, { invoiceId, error, status = 200 } = {}) {
     const { appointments, invoices, billingServices, stockMovements } = await getDatabase();
     const visit = _id && await appointments.findOne({ _id, 'visit.status': visitStatus }, { projection: billableVisit });
@@ -130,7 +153,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
       stockMovements.find({ visitId: _id, type: 'dispense' }).sort({ createdAt: 1, _id: 1 }).toArray(),
     ]);
     res.status(status).send(billingVisitPage(req.context, {
-      visit, charges: visitCharges(visit, services, dispensations), issued, error, invoiceId: invoiceId || new ObjectId().toString(),
+      visit, charges: visitCharges(visit, pricedServices(services), dispensations), issued, error, invoiceId: invoiceId || new ObjectId().toString(),
     }));
   }
 
@@ -163,7 +186,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
           ...(automatic ? {} : { _id: { $in: dispenseIds } }), visitId: _id, type: 'dispense',
         }, { session }).sort({ createdAt: 1, _id: 1 }).toArray();
         const selected = new Set(requestedChargeKeys);
-        const available = visitCharges(visit, services, dispensations);
+        const available = visitCharges(visit, pricedServices(services), dispensations);
         const items = available.filter(item => selected.has(item.key));
         if (items.length !== requestedChargeKeys.length) {
           throw new BillingConflict('One or more charges were already invoiced or are no longer available.');

@@ -148,7 +148,8 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     }
     const { client, appointments, invoices, billingServices, stockMovements, auditLogs } = await getDatabase();
     const actor = req.context.user;
-    const invoiceKey = { _id: invoiceId, visitId: _id, createdBy: actor._id, requestedChargeKeys };
+    const automatic = req.body.mode === 'automatic';
+    const invoiceKey = { _id: invoiceId, visitId: _id, createdBy: actor._id, requestedChargeKeys, automatic };
     const redirect = () => res.redirect(303, '/billing/invoices/' + invoiceId + '?notice=issued');
     try {
       await client.withSession(session => session.withTransaction(async () => {
@@ -158,15 +159,20 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         const serviceIds = requestedChargeKeys.filter(key => key.startsWith('service:')).map(key => id(key.slice(8)));
         const services = await billingServices.find({ _id: { $in: serviceIds }, active: true }, { session }).toArray();
         const dispenseIds = requestedChargeKeys.filter(key => key.startsWith('dispense:')).map(key => id(key.slice(9)));
-        const dispensations = await stockMovements.find({ _id: { $in: dispenseIds }, visitId: _id, type: 'dispense' }, { session }).toArray();
+        const dispensations = await stockMovements.find({
+          ...(automatic ? {} : { _id: { $in: dispenseIds } }), visitId: _id, type: 'dispense',
+        }, { session }).sort({ createdAt: 1, _id: 1 }).toArray();
         const selected = new Set(requestedChargeKeys);
         const available = visitCharges(visit, services, dispensations);
         const items = available.filter(item => selected.has(item.key));
         if (items.length !== requestedChargeKeys.length) {
           throw new BillingConflict('One or more charges were already invoiced or are no longer available.');
         }
-        const fee = available.find(item => item.key.startsWith('consultation:'));
-        if (fee) items.unshift(fee);
+        const included = new Set(items.map(item => item.key));
+        for (const item of available) {
+          if (!included.has(item.key) && (item.key.startsWith('consultation:') ||
+              (automatic && /^(lab|dispense):/.test(item.key)))) items.push(item);
+        }
         if (!items.length) throw new BillingConflict('There are no available charges to invoice.');
         const chargeKeys = items.map(item => item.key).sort();
         const totalMinor = items.reduce((sum, item) => sum + item.amountMinor, 0);

@@ -34,6 +34,7 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'billing.manage') ? navLink('/billing', 'Billing', active) : ''}
       ${can(user, 'services.manage') ? navLink('/services', 'Service prices', active) : ''}
       ${can(user, 'services.manage') ? navLink('/consultation-fees', 'Consultation fees', active) : ''}
+      ${can(user, 'services.manage') ? navLink('/billing-rules', 'Billing rules', active) : ''}
       ${can(user, 'reports.operations') || can(user, 'reports.finance') ? navLink('/reports', 'Reports', active) : ''}
       ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
@@ -734,12 +735,13 @@ export function labQueuePage(context, { rows, status, q, page, hasNext }) {
     </section>` });
 }
 
-export function labDetailPage(context, { visit, order }, { notice, error, values = {} } = {}) {
+export function labDetailPage(context, { visit, order }, { notice, error, paymentBlock, values = {} } = {}) {
   const path = '/laboratory/' + visit._id + '/' + order._id;
   const fields = csrfField(context.csrf) + '<input type="hidden" name="revision" value="' + order.revision + '">';
   const form = (action, contents, label, secondary = false) => `<form class="stack" method="post" action="${path}">
     ${fields}
-    ${contents}<div><button class="button ${secondary ? 'secondary' : 'primary'}" name="action" value="${action}">${label}</button></div>
+    ${contents}<div><button class="button ${secondary ? 'secondary' : 'primary'}" name="action" value="${action}"
+      ${paymentBlock && ['accept','collect','enter'].includes(action) ? 'disabled' : ''}>${label}</button></div>
   </form>`;
   const verify = order.status === 'entered' && can(context.user, 'laboratory.verify');
   const publish = order.status === 'verified' && can(context.user, 'laboratory.publish');
@@ -747,7 +749,7 @@ export function labDetailPage(context, { visit, order }, { notice, error, values
   return layout({ ...context, title: 'Laboratory order', active: '/laboratory', content: `
     ${titleBlock(escape(order.testName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
       '<a class="button secondary" href="/laboratory">Back to laboratory</a>')}
-    ${flash(notice, error)}
+    ${flash(notice, error || paymentBlock)}
     <section class="panel form-panel">
       <div class="consultation-meta">${labBadge(order.status)}<span>Ordered by ${escape(visit.doctorName)}</span></div>
       ${order.specimen ? `<p><strong>Specimen.</strong> ${escape(order.specimen.type)}
@@ -972,12 +974,12 @@ export function pharmacyQueuePage(context, { rows, q, page, status, hasNext }) {
     </section>` });
 }
 
-export function prescriptionPage(context, { visit, prescription }, { batches, movements, values, error, notice, dispenseId }) {
+export function prescriptionPage(context, { visit, prescription }, { batches, movements, values, error, notice, dispenseId, paymentBlock }) {
   const remaining = prescription.quantity - prescription.dispensedQuantity;
   return layout({ ...context, title: 'Dispense prescription', active: '/pharmacy', content: `
     ${titleBlock(escape(prescription.medicineName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
       '<a class="button secondary" href="/pharmacy">Back to pharmacy</a>')}
-    ${flash(notice, error)}
+    ${flash(notice, error || paymentBlock)}
     <section class="panel form-panel">
       <h2>Prescription</h2>
       <div class="consultation-meta">${prescriptionBadge(prescription)}<span>${escape(prescription.strength)} · ${escape(prescription.dosageForm)}</span></div>
@@ -992,7 +994,7 @@ export function prescriptionPage(context, { visit, prescription }, { batches, mo
         </select></label>
         <label>Quantity (${escape(prescription.stockUnit)})<input name="quantity" type="number" min="1" max="${remaining}" step="1"
           value="${escape(values.quantity)}" required></label>
-        <div><button class="button primary" ${batches.length ? '' : 'disabled'}>Record dispensing</button></div>
+        <div><button class="button primary" ${batches.length && !paymentBlock ? '' : 'disabled'}>Record dispensing</button></div>
       </form>` : ''}
     </section>
     <section class="panel list-panel patient-history nursing-history">
@@ -1109,7 +1111,10 @@ export function billingVisitPage(context, { visit, charges, issued, error, invoi
               <span>${escape(item.description)} · ${item.quantity} × ${tzMoney(item.unitPriceMinor)}</span></label>`).join('')}
           </div></fieldset>` : '';
         }).join('')}
-        <div><button class="button primary">Issue invoice</button></div>
+        <div class="form-actions">
+          <button class="button primary" name="mode" value="automatic">Invoice all clinical charges</button>
+          <button class="button secondary" name="mode" value="selected">Invoice selected charges</button>
+        </div>
       </form>` : '<p>There are no unbilled charges for this visit.</p>'}
     </section>
     <section class="panel list-panel patient-history nursing-history"><h2>Invoices for this visit</h2>
@@ -1257,7 +1262,6 @@ export function auditPage(context, { rows, action, page, hasNext }) {
     </section>` });
 }
 
-
 export function consultationFeesPage(context, { rows, q, page, hasNext, units, editing, values, today, error, message }) {
   const names = new Map(units.map(unit => [unit._id.toString(), unit.name]));
   const list = rows.map(fee => `<tr><td><strong>${escape(fee.name)}</strong></td>
@@ -1303,4 +1307,22 @@ export function consultationFeesPage(context, { rows, q, page, hasNext, units, e
         ${pageLinks('/consultation-fees', page, hasNext, q)}
       </section>
     </div>` });
+}
+
+export function billingRulesPage(context, rules, saved) {
+  return layout({ ...context, title: 'Billing rules', active: '/billing-rules', content: `
+    ${titleBlock('Billing rules', 'Choose which services require payment before work begins.')}
+    ${flash(saved ? 'Billing rules saved.' : '')}
+    <section class="panel form-panel">
+      <form class="stack" method="post" action="/billing-rules">
+        ${csrfField(context.csrf)}<input type="hidden" name="revision" value="${rules.revision}">
+        <label class="checkbox"><input name="laboratory" type="checkbox" value="yes" ${rules.laboratoryPrepayment ? 'checked' : ''}>
+          Require payment of the lab test invoice before laboratory work</label>
+        <p class="field-help">Tests priced at zero can proceed without payment.</p>
+        <label class="checkbox"><input name="pharmacy" type="checkbox" value="yes" ${rules.pharmacyPrepayment ? 'checked' : ''}>
+          Require settled visit invoices before pharmacy dispenses</label>
+        <p class="field-help">Billing must issue and settle at least one visit invoice. Medicine charges are created after dispensing.</p>
+        <div><button class="button primary">Save rules</button></div>
+      </form>
+    </section>` });
 }

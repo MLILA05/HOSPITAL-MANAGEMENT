@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { writeAudit } from './audit.js';
 import { can } from './roles.js';
+import { pharmacyPaymentBlock } from './billing-rules.js';
 import { effectiveLabPrice as effectiveMedicinePrice, parsePrice } from './laboratory.js';
 import { patientId } from './patients.js';
 import { errorPage, medicinePage, pharmacyQueuePage, prescriptionPage, stockPage } from './views.js';
@@ -296,14 +297,16 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
   }
 
   async function showPrescription(req, res, found, { values = {}, error, status = 200 } = {}) {
-    const { medicineBatches, stockMovements } = await getDatabase();
-    const { prescription } = found;
+    const db = await getDatabase();
+    const { medicineBatches, stockMovements } = db;
+    const { prescription, visit } = found;
     const [batches, movements] = await Promise.all([
       medicineBatches.find({ medicineId: prescription.medicineId, expiresOn: { $gte: today() }, quantity: { $gt: 0 } })
         .sort({ expiresOn: 1, batchKey: 1 }).toArray(),
       stockMovements.find({ prescriptionId: prescription._id, type: 'dispense' }).sort({ createdAt: -1, _id: -1 }).toArray(),
     ]);
-    res.status(status).send(prescriptionPage(req.context, found, {
+    const paymentBlock = prescription.status === 'issued' ? await pharmacyPaymentBlock(db, visit._id) : '';
+    res.status(status).send(prescriptionPage(req.context, found, { paymentBlock,
       batches, movements, values, error, dispenseId: values.dispenseId || new ObjectId().toString(),
       notice: req.query.notice === 'dispensed' ? 'Dispensing recorded.' : '',
     }));
@@ -333,7 +336,8 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
       });
     };
     if (!dispenseId || !batchId || !quantity) return fail('Select an unexpired batch and enter a positive whole-number quantity.');
-    const { client, appointments, medicineBatches, stockMovements, auditLogs } = await getDatabase();
+    const db = await getDatabase();
+    const { client, appointments, medicineBatches, stockMovements, auditLogs } = db;
     const actor = req.context.user;
     const movementAction = 'pharmacy.dispense';
     const movementKey = dispenseId;
@@ -343,6 +347,8 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     try {
       await client.withSession(session => session.withTransaction(async () => {
         if (await stockMovements.findOne(movement, { session, projection: { _id: 1 } })) return;
+        const blocked = await pharmacyPaymentBlock(db, visit._id, session);
+        if (blocked) throw new StockConflict(blocked);
         const latest = (await loadPrescription(req, session))?.prescription;
         if (!latest || latest.status !== 'issued' || quantity > latest.quantity - latest.dispensedQuantity) {
           throw new StockConflict('The quantity exceeds the amount remaining on this prescription.');

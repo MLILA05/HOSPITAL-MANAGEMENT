@@ -580,6 +580,52 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal(recordedFee.totalMinor, 120025);
     assert.deepEqual(recordedFee.chargeKeys, ['consultation:' + bookedToday]);
     assert.doesNotMatch((await cashier.request(feeVisit)).body, /Automatically included:/);
+    assert.equal((await cashier.request('/billing-rules')).status, 403);
+    assert.equal((await admin.request('/billing-rules', { revision: '0', laboratory: 'yes', pharmacy: 'yes' })).location,
+      '/billing-rules?notice=saved');
+    assert.equal((await admin.request('/billing-rules', { revision: '0' })).status, 409);
+    const gatedOrder = '/laboratory/' + bookedToday + '/' + newOrders[0]._id;
+    assert.match((await technician.request(gatedOrder)).body, /confirm full payment/);
+    assert.equal((await technician.request(gatedOrder, { action: 'accept', revision: '0' })).status, 409);
+    const labInvoiceId = new ObjectId().toString();
+    const autoForm = { invoiceId: labInvoiceId, mode: 'automatic' };
+    const labInvoiceUrl = '/billing/invoices/' + labInvoiceId;
+    const auto = await cashier.request(feeVisit, autoForm);
+    assert.equal(auto.location, labInvoiceUrl + '?notice=issued');
+    assert.equal((await cashier.request(feeVisit, autoForm)).location, auto.location);
+    const automated = await invoices.findOne({ _id: new ObjectId(labInvoiceId) });
+    assert.equal(automated.totalMinor, 375000);
+    assert.ok(automated.chargeKeys.every(key => key.startsWith('lab:')));
+    async function recordCash(path, amount) {
+      const result = await cashier.request(path + '/payments', { paymentId: new ObjectId().toString(), method: 'cash', amount });
+      assert.equal(result.status, 303);
+    }
+    await recordCash(labInvoiceUrl, '1000');
+    assert.equal((await technician.request(gatedOrder, { action: 'accept', revision: '0' })).status, 409);
+    await recordCash(labInvoiceUrl, '2750');
+    assert.equal((await technician.request(gatedOrder, { action: 'accept', revision: '0' })).status, 303);
+    const gatedRxForm = await legacyDoctor.request(newConsultation);
+    const newRxId = gatedRxForm.body.match(/name="prescriptionId" value="([a-f\d]{24})"/)[1];
+    assert.equal((await legacyDoctor.request('/visits/' + bookedToday + '/prescriptions', {
+      ...directions, prescriptionId: newRxId, quantity: '1',
+    })).status, 303);
+    const gatePharmacyUrl = '/pharmacy/' + bookedToday + '/' + newRxId;
+    assert.equal((await pharmacist.request(stockUrl, {
+      ...receipt, receiptId: new ObjectId().toString(), batchNumber: 'QA-C', quantity: '1',
+    })).status, 303);
+    const batchC = await medicineBatches.findOne({ medicineId, batchKey: 'QA-C' });
+    const gatedDispense = { dispenseId: new ObjectId().toString(), batchId: batchC._id, quantity: '1' };
+    assert.match((await pharmacist.request(gatePharmacyUrl)).body, /clear any other outstanding visit invoices/);
+    assert.equal((await pharmacist.request(gatePharmacyUrl, gatedDispense)).status, 409);
+    assert.equal((await medicineBatches.findOne({ _id: batchC._id })).quantity, 1);
+    await recordCash('/billing/invoices/' + feeInvoiceId, '1200.25');
+    assert.equal((await pharmacist.request(gatePharmacyUrl, gatedDispense)).status, 303);
+    const medsInvoice = new ObjectId().toString();
+    assert.equal((await cashier.request(feeVisit, { invoiceId: medsInvoice, mode: 'automatic' })).status, 303);
+    const finalMedicineInvoice = await invoices.findOne({ _id: new ObjectId(medsInvoice) });
+    assert.equal(finalMedicineInvoice.totalMinor, 20050);
+    assert.deepEqual(finalMedicineInvoice.chargeKeys, ['dispense:' + gatedDispense.dispenseId]);
+    assert.equal((await admin.request('/billing-rules', { revision: '1' })).status, 303);
     assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.labOrders[0].priceMinor, 250075);
 
     assert.equal((await admin.request('/staff/' + employeeId, {
@@ -605,11 +651,11 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal(audit.status, 200);
     assert.match(audit.body, /Payment recorded/);
     assert.doesNotMatch(audit.body, /SAMPLE-MOBILE-REF|Sample diagnosis|Test-personal-password/);
-    assert.equal(await auditLogs.countDocuments({ action: 'billing.payment' }), 2);
+    assert.equal(await auditLogs.countDocuments({ action: 'billing.payment' }), 5);
     assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice', target: invoiceId }), 1);
     assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice', target: feeInvoiceId }), 1);
-    assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.receipt' }), 2);
-    assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.dispense' }), 2);
+    assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.receipt' }), 3);
+    assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.dispense' }), 3);
     assert.ok(await auditLogs.countDocuments({ action: 'report.exported' }) >= 2);
 
     const reset = spawn(process.execPath, ['reset-staff.js', 'legacydoctor'], {

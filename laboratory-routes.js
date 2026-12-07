@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { can } from './roles.js';
+import { laboratoryPaymentBlock } from './billing-rules.js';
 import { effectiveLabPrice, labLabels, parsePrice } from './laboratory.js';
 import { patientId } from './patients.js';
 import { errorPage, labCataloguePage, labDetailPage, labQueuePage } from './views.js';
@@ -191,7 +192,9 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     if (!found) return unavailable(req, res);
     const messages = new Map([['accepted','Order accepted.'], ['collected','Specimen recorded.'],
       ['entered','Result revision saved.'], ['verified','Result verified.'], ['published','Result published for the doctor.']]);
-    res.send(labDetailPage(req.context, found, { notice: messages.get(req.query.notice) }));
+    const paymentBlock = ['requested','accepted','collected'].includes(found.order.status)
+      ? await laboratoryPaymentBlock(await getDatabase(), found.visit._id, found.order) : '';
+    res.send(labDetailPage(req.context, found, { notice: messages.get(req.query.notice), paymentBlock }));
   });
 
   app.post('/laboratory/:visitId/:orderId', signedIn, workQueue, checkCsrf, async (req, res) => {
@@ -207,6 +210,11 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     const now = new Date();
     const changes = { ...order, revision: order.revision + 1 };
     const fail = (error, values) => res.status(400).send(labDetailPage(req.context, found, { error, values }));
+    if ((action === 'accept' && order.status === 'requested') ||
+        (action === 'collect' && order.status === 'accepted') || (action === 'enter' && order.status === 'collected')) {
+      const paymentBlock = await laboratoryPaymentBlock(await getDatabase(), visit._id, order);
+      if (paymentBlock) return res.status(409).send(labDetailPage(req.context, found, { paymentBlock }));
+    }
     if (action === 'accept' && order.status === 'requested') {
       Object.assign(changes, { status: 'accepted', acceptedAt: now, acceptedBy: actor });
     } else if (action === 'collect' && order.status === 'accepted') {

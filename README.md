@@ -12,7 +12,23 @@ A staff web application for registering patients and managing appointment reques
    npm run staff:create -- admin admin "System Administrator"
    ```
 
-4. Run npm start and open http://127.0.0.1:3000. Sign in as the administrator and add a department, then create individual accounts under Staff.
+4. Run npm start and open http://127.0.0.1:3000. Use the Staff sign in link at the bottom of the public website or open /login. Sign in as the administrator and add a department, then create individual accounts under Staff.
+
+## Public hospital website
+
+The public homepage is available at `/`. Set these optional environment variables in the local `.env` file or the Vercel project settings before publishing official hospital information.
+
+| Variables | Public content |
+| --- | --- |
+| `HOSPITAL_PUBLIC_NAME`, `HOSPITAL_PUBLIC_DESCRIPTION` | Official hospital name and introduction |
+| `HOSPITAL_PUBLIC_PHONE`, `HOSPITAL_PUBLIC_EMAIL`, `HOSPITAL_PUBLIC_ADDRESS`, `HOSPITAL_PUBLIC_HOURS` | Reception contact information and opening hours |
+| `HOSPITAL_PUBLIC_MAPS_URL`, `HOSPITAL_PUBLIC_SITE_URL` | HTTPS Google Maps link and canonical HTTPS website address. The canonical address enables the sitemap and full sharing metadata. |
+| `HOSPITAL_PUBLIC_SERVICES` | Comma-separated list of confirmed services. Supported keys are `general-consultation`, `specialist-consultation`, `laboratory-investigations`, `medical-testing`, `pharmacy`, `inpatient`, `outpatient` and `nursing`. |
+| `HOSPITAL_PUBLIC_PATIENT_PORTAL_URL` | HTTPS link to an operational patient portal, if the hospital provides one |
+| `HOSPITAL_PUBLIC_PRIVACY_URL`, `HOSPITAL_PUBLIC_TERMS_URL` | HTTPS links to approved hospital policies |
+| `HOSPITAL_PUBLIC_FACEBOOK_URL`, `HOSPITAL_PUBLIC_INSTAGRAM_URL`, `HOSPITAL_PUBLIC_LINKEDIN_URL` | HTTPS links to official social media accounts |
+
+Public appointments require a separate public intake endpoint before the form can accept requests. The current appointment endpoint is for authenticated staff. The public enquiry form opens an email draft when an official email address is configured. Stock photography is illustrative, with sources listed at `/photo-credits`.
 
 ## Staff access
 

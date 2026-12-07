@@ -6,6 +6,7 @@ import { connectDatabase } from './database.js';
 import { limitSignIn } from './sign-in-limits.js';
 import { auditNotice } from './audit.js';
 import { registerAuditRoutes } from './audit-routes.js';
+import { publicHospitalRoutes } from './public-hospital.js';
 import { acceptablePassword, hashPassword, token, verifyPassword } from './auth.js';
 import { availableDoctors, can, userRoles } from './roles.js';
 import { registerStaffRoutes } from './staff-routes.js';
@@ -69,6 +70,7 @@ app.use((req, res, next) => {
 app.use('/assets', express.static(fileURLToPath(new URL('./public/assets/', import.meta.url)), {
   index: false,
 }));
+app.use(publicHospitalRoutes(today));
 app.use(express.urlencoded({ extended: false, limit: '128kb', parameterLimit: 1000 }));
 
 let databasePromise;
@@ -133,7 +135,6 @@ function checkCsrf(req, res, next) {
   next();
 }
 
-app.get('/', (req, res) => res.redirect(303, req.context.user ? '/dashboard' : '/login'));
 app.get('/login', (req, res) => {
   if (req.context.user) return res.redirect(303, '/dashboard');
   const csrf = token();

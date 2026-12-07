@@ -22,7 +22,7 @@ function navLink(path, label, active) {
 
 function layout({ title, active, user, csrf, content }) {
   const nav = user ? `
-    ${user.mustChangePassword ? '' : `<nav aria-label="Main navigation">
+    ${user.mustChangePassword ? '' : `<nav id="main-navigation" aria-label="Main navigation">
       ${navLink('/dashboard', 'Dashboard', active)}
       ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
       ${can(user, 'visits.register') || can(user, 'consultations.record') ? navLink('/visits', 'Visits', active) : ''}
@@ -53,6 +53,12 @@ function layout({ title, active, user, csrf, content }) {
   </head><body class="${user ? 'staff-page' : 'login-page'}">
     <header class="site-header"><div class="shell header-inner">
       <a class="brand" href="/"><span class="brand-icon" aria-hidden="true">+</span><span>Hospital Management System</span></a>
+      ${user && !user.mustChangePassword ? `<button type="button" class="button secondary mobile-menu" aria-label="Open menu"
+        aria-controls="mobile-navigation" aria-expanded="false"><span class="menu-icon" aria-hidden="true"></span>Menu</button>
+        <dialog id="mobile-navigation" class="navigation-drawer" aria-labelledby="navigation-title">
+          <div class="drawer-heading"><h2 id="navigation-title">Menu</h2><button type="button" class="button secondary" data-menu-close>Close</button></div>
+          <div data-drawer-links></div>
+        </dialog>` : ''}
       ${nav}
     </div></header>
     <main class="shell ${user ? '' : 'login-main'}">${content}</main>

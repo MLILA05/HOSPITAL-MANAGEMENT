@@ -173,3 +173,50 @@ legend { font-size: .92rem; font-weight: 650; }
 
 .lab-test-choices { max-height: 17rem; overflow: auto; margin-block: 10px; }
 .lab-test-choices [hidden] { display: none; }
+
+/* Keep navigation within the header, even for staff with several roles. */
+.header-inner { flex-wrap: wrap; gap: 8px 16px; padding-block: 12px; }
+.header-inner > .brand { flex: 1 1 auto; min-width: 0; }
+.header-inner > .account { margin-left: auto; max-width: 50%; }
+.header-inner > nav { order: 3; flex: 0 0 100%; flex-wrap: wrap; width: 100%; }
+.header-inner > nav a { overflow-wrap: anywhere; }
+.mobile-menu { display: none; }
+.menu-icon { width: 16px; height: 12px; border-block: 2px solid currentColor; position: relative; margin-right: 7px; }
+.menu-icon::after { content: ""; position: absolute; inset: 3px 0 auto; border-top: 2px solid currentColor; }
+.navigation-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(100%, 360px); max-width: 100%;
+  height: 100%; height: 100dvh; max-height: none; padding: 18px; border: 0; color: var(--ink); background: var(--surface);
+  overflow-y: auto; overscroll-behavior: contain; }
+.navigation-drawer::backdrop { background: #132b39a0; }
+.drawer-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.drawer-heading h2 { margin: 0; }
+.site-header .navigation-drawer nav { display: grid; gap: 4px; }
+.site-header .navigation-drawer nav a { min-height: 44px; display: flex; align-items: center; }
+html:has(.navigation-drawer[open]) { overflow: hidden; }
+.panel, .page-heading > *, .stack > *, .form-grid > *, .reports-grid > *, .management-grid > *,
+.search-form > *, fieldset, label { min-width: 0; }
+.button { max-width: 100%; white-space: normal; text-align: center; overflow-wrap: anywhere; }
+.table-scroll { max-width: 100%; overscroll-behavior-inline: contain; }
+td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
+.report-table .numeric { white-space: normal; }
+@media (max-width: 1023px) {
+  .header-inner > .account > div { display: none; }
+  .header-inner > .account { margin-left: 0; }
+  .menu-ready .mobile-menu { display: inline-flex; }
+}
+@media (max-width: 767px) {
+  .shell { width: calc(100% - 28px); }
+  .form-grid, .management-grid, .reports-grid { grid-template-columns: minmax(0, 1fr); }
+  .page-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .search-form { align-items: stretch; flex-wrap: wrap; }
+  .search-form > label { flex: 1 1 100%; max-width: none; }
+  .search-form > button, .search-form > .button { min-height: 44px; }
+  .pagination { flex-wrap: wrap; }
+  .metric { padding: 14px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+@media (max-width: 374px) {
+  .header-inner { gap: 6px 8px; }
+  .header-inner > .brand { flex: 1 1 100%; }
+  .header-inner > .account { margin-left: auto; }
+  .metrics { grid-template-columns: minmax(0, 1fr); }
+}

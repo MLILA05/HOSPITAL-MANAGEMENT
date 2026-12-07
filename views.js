@@ -987,15 +987,16 @@ function consultationPrescriptions(context, record, products, prescriptionId) {
         <label class="wide">Find a medicine<input type="search" data-medicine-search placeholder="Name, generic name or brand"></label>
         <label class="wide">Medicine<select name="medicineId" required>
           <option value="">${products.length ? 'Select a medicine' : 'No active medicines available'}</option>
-          ${products.map(item => `<option value="${item._id}" data-price-minor="${item.priceMinor}" data-search="${escape([item.genericName, item.brandName].join(' '))}">
-            ${escape(item.name + ' · ' + item.strength + ' · ' + item.dosageForm + ' · ' + item.stockUnit)} · TZS ${formatPrice(item.priceMinor)}</option>`).join('')}
+          ${products.map(item => `<option value="${item._id}" data-price-minor="${item.priceMinor}" data-available="${item.available}" data-search="${escape([item.genericName, item.brandName].join(' '))}">
+            ${escape(item.name + ' · ' + item.strength + ' · ' + item.dosageForm + ' · ' + item.stockUnit)} · TZS ${formatPrice(item.priceMinor)} · ${item.available ? item.available + ' available' : 'out of stock'}</option>`).join('')}
         </select></label>
         <label>Dosage<input name="dosage" maxlength="100" required></label>
         <label>Frequency<input name="frequency" maxlength="100" required></label>
         <label>Duration<input name="duration" maxlength="100" required></label>
         <label>Quantity in stock units<input name="quantity" type="number" min="1" max="9999999" step="1" required></label>
+        <p class="wide" data-medicine-availability aria-live="polite">Select a medicine to check stock.</p>
         <label class="wide">Additional instructions (optional)<textarea name="instructions" rows="2" maxlength="500"></textarea></label>
-        <p class="wide">Prescribed subtotal <output data-medicine-subtotal aria-live="polite">TZS 0.00</output></p>
+        <p class="wide">Estimated subtotal <output data-medicine-subtotal aria-live="polite">TZS 0.00</output></p>
         <div class="form-actions wide"><button class="button primary" ${products.length ? '' : 'disabled'}>Issue prescription</button></div>
       </form>
     </details>` : ''}
@@ -1174,18 +1175,50 @@ export function pharmacyQueuePage(context, { rows, q, page, status, hasNext }) {
     </section>` });
 }
 
-export function prescriptionPage(context, { visit, prescription }, { batches, movements, values, error, notice, dispenseId, paymentBlock }) {
+function prescriptionReservation(context, visit, prescription, { batches, reservation, invoice, batchDate, key, paymentBlock }) {
+  const remaining = prescription.quantity - prescription.dispensedQuantity;
+  const path = '/pharmacy/' + visit._id + '/' + prescription._id + '/reservation';
+  const available = batches.reduce((total, batch) => total + batch.quantity, 0);
+  if (reservation) {
+    const paid = invoice?.status === 'paid';
+    const expiredBatch = reservation.allocations.some(batch => batch.expiresOn < batchDate);
+    return `<div class="stack">
+      <p><strong>${reservation.quantity} reserved.</strong> ${paid ? 'Medicine invoice settled.'
+        : 'Billing can charge this quantity until ' + visitDateTime.format(new Date(reservation.expiresAt)) + ' EAT.'}</p>
+      ${reservation.quantity < remaining ? '<p>The rest of this prescription remains open.</p>' : ''}
+      <ul>${reservation.allocations.map(batch => `<li>${escape(batch.batchNumber)} · ${batch.quantity} · Expires ${formatDate(batch.expiresOn)}</li>`).join('')}</ul>
+      ${paid && expiredBatch ? '<p class="notice error">A paid batch has expired. Refer this to Pharmacy and Billing for resolution before handover.</p>' : ''}
+      <form class="form-actions" method="post" action="${path}">
+        ${csrfField(context.csrf)}<input type="hidden" name="reservationId" value="${reservation._id}">
+        ${paid ? `<button class="button primary" name="action" value="hand-over" ${expiredBatch || paymentBlock ? 'disabled' : ''}>Confirm medicine handover</button>`
+          : '<button class="button secondary" name="action" value="release">Release reservation</button>'}
+      </form>
+    </div>`;
+  }
+  return remaining > 0 ? `<form class="stack" method="post" action="${path}">
+    ${csrfField(context.csrf)}<input type="hidden" name="reservationId" value="${escape(key)}">
+    <p>${available ? available + ' units available across unexpired batches.' : 'Out of stock. No medicine can be billed yet.'}</p>
+    ${available && available < remaining ? '<p>Confirm a smaller quantity only if the patient agrees. Billing will charge that quantity.</p>' : ''}
+    <label>Quantity to reserve (${escape(prescription.stockUnit)})<input name="quantity" type="number" min="1" max="${Math.min(remaining, available)}"
+      step="1" value="${available >= remaining ? remaining : ''}" required ${available ? '' : 'disabled'}></label>
+    <div><button class="button primary" name="action" value="reserve" ${available ? '' : 'disabled'}>Confirm and reserve stock</button></div>
+  </form>` : '';
+}
+
+export function prescriptionPage(context, { visit, prescription }, { batches, movements, values, error, notice, dispenseId, paymentBlock, reservation, invoice, batchDate }) {
   const remaining = prescription.quantity - prescription.dispensedQuantity;
   return layout({ ...context, title: 'Dispense prescription', active: '/pharmacy', content: `
     ${titleBlock(escape(prescription.medicineName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
       '<a class="button secondary" href="/pharmacy">Back to pharmacy</a>')}
-    ${flash(notice, error || paymentBlock)}
+    ${flash(notice, error || ((!prescription.stockConfirmation || invoice?.status === 'paid') ? paymentBlock : ''))}
     <section class="panel form-panel">
       <h2>Prescription</h2>
       <div class="consultation-meta">${prescriptionBadge(prescription)}<span>${escape(prescription.strength)} · ${escape(prescription.dosageForm)}</span></div>
       ${prescriptionDirections(prescription)}
       <p>Unit price at prescribing <strong>TZS ${formatPrice(prescription.priceMinor)}</strong></p>
-      ${remaining > 0 ? `<form class="stack" action="/pharmacy/${visit._id}/${prescription._id}" method="post">
+      ${prescription.stockConfirmation ? prescriptionReservation(context, visit, prescription,
+        { batches, reservation, invoice, batchDate, key: dispenseId, paymentBlock })
+        : remaining > 0 ? `<form class="stack" action="/pharmacy/${visit._id}/${prescription._id}" method="post">
         ${csrfField(context.csrf)}
         <input type="hidden" name="dispenseId" value="${escape(dispenseId)}">
         <label>Batch<select name="batchId" required>
@@ -1203,7 +1236,7 @@ export function prescriptionPage(context, { visit, prescription }, { batches, mo
 }
 
 const tzMoney = amount => 'TZS ' + formatPrice(amount);
-const invoiceBadge = status => '<span class="badge ' + (status === 'paid' ? 'approved' : 'pending') + '">' +
+const invoiceBadge = status => '<span class="badge ' + (status === 'paid' ? 'approved' : status === 'cancelled' ? 'cancelled' : 'pending') + '">' +
   escape(invoiceLabels[status]) + '</span>';
 
 export function serviceCataloguePage(context, { rows, q, page, hasNext, editing, values, error, notice, today, units }) {
@@ -1259,7 +1292,7 @@ function invoiceRows(rows) {
       <td><strong><a class="patient-number" href="/billing/invoices/${invoice._id}">${invoiceNumber(invoice._id)}</a></strong>
         <span class="cell-meta">${visitDateTime.format(new Date(invoice.createdAt))} EAT</span></td>
       <td>${escape(invoice.patientName)}</td>
-      <td>${tzMoney(invoice.totalMinor)}</td><td>${tzMoney(invoice.totalMinor - invoice.paidMinor)}</td>
+      <td>${tzMoney(invoice.totalMinor)}</td><td>${tzMoney(invoice.status === 'cancelled' ? 0 : invoice.totalMinor - invoice.paidMinor)}</td>
       <td>${invoiceBadge(invoice.status)}</td>
     </tr>`).join('')}</tbody></table></div>`;
 }
@@ -1298,12 +1331,21 @@ export function billingListPage(context, { rows, q, page, status, mode, hasNext 
     </section>` });
 }
 
-export function billingVisitPage(context, { visit, charges, issued, error, invoiceId }) {
+export function billingVisitPage(context, { visit, charges, issued, reservations = [], error, invoiceId }) {
   const groups = { service: 'Hospital services', lab: 'Laboratory tests', dispense: 'Dispensed medicines' };
   return layout({ ...context, title: 'Visit charges', active: '/billing', content: `
     ${titleBlock('Visit charges', escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
       '<a class="button secondary" href="/billing?mode=visits">Back to visits</a>')}
     ${flash(null, error)}
+    ${reservations.length ? `<section class="panel form-panel">
+      <h2>Medicines confirmed by Pharmacy</h2>
+      ${reservations.map(hold => `<form class="stack" method="post" action="/billing/visits/${visit._id}/medicine/${hold._id}">
+        ${csrfField(context.csrf)}
+        <p><strong>${escape(hold.medicineName)} · ${escape(hold.strength)}</strong><br>
+        ${hold.quantity} × ${tzMoney(hold.unitPriceMinor)} · Held until ${visitDateTime.format(new Date(hold.expiresAt))} EAT</p>
+        <div><button class="button primary">Issue reserved medicine invoice</button></div>
+      </form>`).join('')}
+    </section>` : ''}
     <section class="panel form-panel">
       <h2>Available charges</h2>
       ${charges.length ? `<form method="post" action="/billing/visits/${visit._id}" class="stack">
@@ -1328,11 +1370,15 @@ export function billingVisitPage(context, { visit, charges, issued, error, invoi
 }
 
 export function billingInvoicePage(context, { invoice, recorded, error, values, paymentId, notice }) {
-  const outstanding = invoice.totalMinor - invoice.paidMinor;
+  const outstanding = invoice.status === 'cancelled' ? 0 : invoice.totalMinor - invoice.paidMinor;
   return layout({ ...context, title: 'Invoice', active: '/billing', content: `
     ${titleBlock('Invoice', invoiceNumber(invoice._id) + ' · ' + escape(invoice.patientName),
       '<a class="button secondary" href="/billing">Back to billing</a>')}
     ${flash(notice, error)}
+    ${invoice.status === 'cancelled' ? '<p class="notice error">The unpaid medicine reservation was released. Do not collect payment for this invoice.</p>' : ''}
+    ${invoice.medicineReservationId && outstanding > 0
+      ? `<p class="notice pending">Medicine stock is held until ${visitDateTime.format(new Date(invoice.reservationExpiresAt))} EAT. Collect the full payment before that time.</p>`
+      : ''}
     <dl class="metrics">
       <div class="panel metric"><dt>Invoice total</dt><dd>${tzMoney(invoice.totalMinor)}</dd></div>
       <div class="panel metric"><dt>Payments received</dt><dd>${tzMoney(invoice.paidMinor)}</dd></div>
@@ -1349,7 +1395,8 @@ export function billingInvoicePage(context, { invoice, recorded, error, values, 
       <h2>Record payment</h2>
       <form method="post" action="/billing/invoices/${invoice._id}/payments" class="form-grid">
         ${csrfField(context.csrf)}<input type="hidden" name="paymentId" value="${escape(paymentId)}">
-        <label>Amount (TZS)<input inputmode="decimal" name="amount" maxlength="13" value="${escape(values.amount)}" required></label>
+        <label>Amount (TZS)<input inputmode="decimal" name="amount" maxlength="13"
+          value="${escape(invoice.medicineReservationId ? formatPrice(outstanding) : values.amount)}" ${invoice.medicineReservationId ? 'readonly' : ''} required></label>
         <label>Payment method<select name="method" required><option value="">Select a method</option>
           ${Object.entries(paymentMethods).map(([value, label]) =>
             `<option value="${value}" ${values.method === value ? 'selected' : ''}>${label}</option>`).join('')}
@@ -1527,7 +1574,7 @@ export function billingRulesPage(context, rules, saved) {
         <p class="field-help">Tests priced at zero can proceed without payment.</p>
         <label class="checkbox"><input name="pharmacy" type="checkbox" value="yes" ${rules.pharmacyPrepayment ? 'checked' : ''}>
           Require settled visit invoices before pharmacy dispenses</label>
-        <p class="field-help">Billing must issue and settle at least one visit invoice. Medicine charges are created after dispensing.</p>
+        <p class="field-help">This rule covers other visit balances. Newly prescribed medicines are reserved and paid before handover.</p>
         <div><button class="button primary">Save rules</button></div>
       </form>
     </section>` });

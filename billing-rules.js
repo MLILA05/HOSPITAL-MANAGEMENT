@@ -20,9 +20,11 @@ export async function laboratoryPaymentBlock(database, visitId, order) {
 export async function pharmacyPaymentBlock(database, visitId, session) {
   const rules = await billingRules(database, session);
   if (!rules.pharmacyPrepayment) return '';
-  // Medicine charges are created from dispensing. A previous payment cannot depend on the pending dispense.
+  // This optional rule covers the visit balance. Reservation invoices are always checked separately.
   const paid = await database.invoices.findOne({ visitId, status: 'paid' }, { session, projection: { _id: 1 } });
-  const outstanding = await database.invoices.findOne({ visitId, status: unpaid }, { session, projection: { _id: 1 } });
+  const outstanding = await database.invoices.findOne({ visitId, status: unpaid, $or: [
+    { reservationExpiresAt: { $exists: false } }, { reservationExpiresAt: { $gt: new Date() } },
+  ] }, { session, projection: { _id: 1 } });
   return paid && !outstanding ? '' :
     'Before dispensing, Billing must issue and settle an invoice for this visit and clear any other outstanding visit invoices.';
 }

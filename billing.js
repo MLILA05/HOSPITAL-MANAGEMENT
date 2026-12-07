@@ -9,6 +9,7 @@ export const invoiceLabels = Object.freeze({
   unpaid: 'Unpaid',
   partial: 'Partly paid',
   paid: 'Paid',
+  cancelled: 'Cancelled',
 });
 
 export const invoiceNumber = id => 'INV-' + id.toString().toUpperCase();
@@ -22,6 +23,7 @@ export function visitCharges(visit, services, dispensations = []) {
   });
   const prescriptions = new Map((visit.visit.prescriptions || []).map(rx => [rx._id.toString(), rx]));
   const medicineCharges = dispensations.flatMap(entry => {
+    if (entry.reservationId) return [];
     const rx = prescriptions.get(entry.prescriptionId.toString());
     // Earlier releases may already have billed the full prescription.
     if (!rx || billed.has('medicine:' + rx._id)) return [];

@@ -3,6 +3,7 @@ import { writeAudit } from './audit.js';
 import { effectiveLabPrice as effectiveServicePrice, parsePrice } from './laboratory.js';
 import { invoiceLabels, paymentMethods, visitCharges } from './billing.js';
 import { patientId } from './patients.js';
+import { releaseExpiredReservations, reservationType } from './medicine-reservations.js';
 import { billingInvoicePage, billingListPage, billingVisitPage, errorPage, receiptPage, serviceCataloguePage } from './views.js';
 
 const id = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
@@ -119,11 +120,13 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
   app.post('/services/:id', signedIn, manageServices, checkCsrf, saveService);
 
   app.get('/billing', signedIn, billing, async (req, res) => {
-    const { appointments, invoices } = await getDatabase();
+    const db = await getDatabase();
+    const { appointments, invoices } = db;
     const q = field(req.query.q).slice(0, 120);
     const status = Object.hasOwn(invoiceLabels, req.query.status) ? req.query.status : '';
     const page = pageNumber(req.query.page);
     const mode = req.query.mode === 'visits' ? 'visits' : 'invoices';
+    if (mode === 'invoices') await releaseExpiredReservations(db, { invoiceIssuedAt: { $exists: true } });
     const invoiceMatch = /^INV-([a-f\d]{24})$/i.exec(q);
     const filter = invoiceMatch && mode === 'invoices' ? { _id: id(invoiceMatch[1]) } : patientFilter(q);
     const rows = mode === 'visits'
@@ -144,20 +147,64 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
   }
 
   async function showVisit(req, res, _id, { invoiceId, error, status = 200 } = {}) {
-    const { appointments, invoices, billingServices, stockMovements } = await getDatabase();
+    const db = await getDatabase();
+    const { appointments, invoices, billingServices, stockMovements } = db;
     const visit = _id && await appointments.findOne({ _id, 'visit.status': visitStatus }, { projection: billableVisit });
     if (!visit) return unavailable(req, res);
-    const [services, issued, dispensations] = await Promise.all([
+    await releaseExpiredReservations(db, { visitId: _id });
+    const [services, issued, dispensations, reservations] = await Promise.all([
       billingServices.find({ active: true }).sort({ category: 1, name: 1 }).toArray(),
       invoices.find({ visitId: _id }, { projection: { items: 0, chargeKeys: 0 } }).sort({ createdAt: -1, _id: -1 }).toArray(),
       stockMovements.find({ visitId: _id, type: 'dispense' }).sort({ createdAt: 1, _id: 1 }).toArray(),
+      stockMovements.find({ visitId: _id, type: reservationType, status: 'held', invoiceIssuedAt: { $exists: false } })
+        .sort({ expiresAt: 1, _id: 1 }).toArray(),
     ]);
     res.status(status).send(billingVisitPage(req.context, {
-      visit, charges: visitCharges(visit, pricedServices(services), dispensations), issued, error, invoiceId: invoiceId || new ObjectId().toString(),
+      visit, charges: visitCharges(visit, pricedServices(services), dispensations), issued, reservations, error,
+      invoiceId: invoiceId || new ObjectId().toString(),
     }));
   }
 
   app.get('/billing/visits/:id', signedIn, billing, (req, res) => showVisit(req, res, id(req.params.id)));
+
+  app.post('/billing/visits/:id/medicine/:reservationId', signedIn, billing, checkCsrf, async (req, res) => {
+    const visitId = id(req.params.id);
+    const key = id(req.params.reservationId);
+    if (!visitId || !key) return unavailable(req, res);
+    const db = await getDatabase();
+    const { client, appointments, invoices, stockMovements, auditLogs } = db;
+    const actor = req.context.user;
+    try {
+      await client.withSession(session => session.withTransaction(async () => {
+        if (await invoices.findOne({ _id: key, visitId, medicineReservationId: key, status: { $ne: 'cancelled' } }, { session })) return;
+        const now = new Date();
+        const hold = await stockMovements.findOneAndUpdate({
+          _id: key, visitId, type: reservationType, status: 'held', expiresAt: { $gt: now }, invoiceIssuedAt: { $exists: false },
+        }, { $set: { invoiceIssuedAt: now } }, { session });
+        const visit = hold && await appointments.findOne({ _id: visitId, 'visit.status': visitStatus,
+          'visit.prescriptions': { $elemMatch: { _id: hold.prescriptionId, reservationId: key } },
+        }, { session, projection: { patientId: 1, patientName: 1 } });
+        if (!visit) throw new BillingConflict('This reservation has expired or is unavailable. Ask Pharmacy to confirm the stock again.');
+        const totalMinor = hold.quantity * hold.unitPriceMinor;
+        if (!Number.isSafeInteger(totalMinor) || totalMinor < 0 || totalMinor > 999999999999) {
+          throw new BillingConflict('The medicine charge is too large. Ask Pharmacy to release it and confirm a smaller quantity.');
+        }
+        const item = { key: 'reservation:' + key, description: hold.medicineName + ' · ' + hold.strength,
+          unitPriceMinor: hold.unitPriceMinor, quantity: hold.quantity, amountMinor: totalMinor };
+        await invoices.insertOne({
+          _id: key, visitId, medicineReservationId: key, reservationExpiresAt: hold.expiresAt,
+          patientId: visit.patientId, patientName: visit.patientName, chargeKeys: [item.key], items: [item],
+          totalMinor, paidMinor: 0, status: totalMinor ? 'unpaid' : 'paid',
+          createdAt: now, createdBy: actor._id, createdByName: actor.name,
+        }, { session });
+        await writeAudit(auditLogs, actor, 'billing.invoice', key, session);
+      }));
+    } catch (error) {
+      if (!(error instanceof BillingConflict)) throw error;
+      return showVisit(req, res, visitId, { error: error.message, status: 409 });
+    }
+    return res.redirect(303, '/billing/invoices/' + key + '?notice=issued');
+  });
 
   app.post('/billing/visits/:id', signedIn, billing, checkCsrf, async (req, res) => {
     const _id = id(req.params.id);
@@ -223,7 +270,9 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
   });
 
   async function showInvoice(req, res, _id, { error, values = {}, status = 200 } = {}) {
-    const { invoices, payments } = await getDatabase();
+    const db = await getDatabase();
+    const { invoices, payments } = db;
+    if (_id) await releaseExpiredReservations(db, { _id });
     const invoice = _id && await invoices.findOne({ _id });
     if (!invoice) return unavailable(req, res);
     const recorded = await payments.find({ invoiceId: _id }).sort({ createdAt: -1, _id: -1 }).toArray();
@@ -251,7 +300,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         values.reference.length > 120 || (values.method !== 'cash' && !values.reference)) {
       return fail('Enter a positive amount, select the payment method and provide a transaction reference for non-cash payments.');
     }
-    const { client, invoices, payments, auditLogs } = await getDatabase();
+    const { client, invoices, payments, auditLogs, stockMovements } = await getDatabase();
     const actor = req.context.user;
     const paymentKey = { _id, invoiceId, amountMinor, method: values.method, reference: values.reference, receivedBy: actor._id };
     const redirect = () => res.redirect(303, '/billing/receipts/' + _id);
@@ -259,8 +308,17 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
       await client.withSession(session => session.withTransaction(async () => {
         if (await payments.findOne(paymentKey, { session, projection: { _id: 1 } })) return;
         const invoice = await invoices.findOne({ _id: invoiceId }, { session });
-        if (!invoice || invoice.totalMinor - invoice.paidMinor < amountMinor) {
+        if (!invoice || !['unpaid', 'partial'].includes(invoice.status) || invoice.totalMinor - invoice.paidMinor < amountMinor) {
           throw new BillingConflict('Payment exceeds the outstanding balance.');
+        }
+        if (invoice.medicineReservationId) {
+          const hold = await stockMovements.findOne({
+            _id: invoice.medicineReservationId, type: reservationType, status: 'held', expiresAt: { $gt: new Date() },
+          }, { session, projection: { _id: 1 } });
+          if (!hold) throw new BillingConflict('The medicine reservation has expired. Ask Pharmacy to confirm the stock again.');
+          if (amountMinor !== invoice.totalMinor - invoice.paidMinor) {
+            throw new BillingConflict('Pay the medicine reservation in full so the stock can be held for collection.');
+          }
         }
         const paidMinor = invoice.paidMinor + amountMinor;
         const saved = await invoices.updateOne({ _id: invoiceId, paidMinor: invoice.paidMinor }, {

@@ -41,11 +41,22 @@ for (const form of document.querySelectorAll('[data-prescription-price]')) {
   const medicine = form.elements.medicineId;
   const quantity = form.elements.quantity;
   const output = form.querySelector('[data-medicine-subtotal]');
-  form.addEventListener('input', () => {
-    const price = BigInt(medicine.selectedOptions[0]?.dataset.priceMinor || 0);
+  const stock = form.querySelector('[data-medicine-availability]');
+  function updatePrescription() {
+    const option = medicine.selectedOptions[0];
+    const price = BigInt(option?.dataset.priceMinor || 0);
     const amount = /^\d{1,7}$/.test(quantity.value) ? price * BigInt(quantity.value) : 0n;
     output.value = 'TZS ' + (amount / 100n) + '.' + String(amount % 100n).padStart(2, '0');
-  });
+    if (stock) {
+      const available = Number(option?.dataset.available || 0);
+      stock.textContent = !option?.value ? 'Select a medicine to check stock.'
+        : available === 0 ? 'Out of stock. Pharmacy cannot confirm this medicine until stock is available.'
+        : Number(quantity.value) > available ? available + ' of ' + quantity.value + ' requested units available.'
+        : available + ' units available for Pharmacy to confirm.';
+    }
+  }
+  form.addEventListener('input', updatePrescription);
+  updatePrescription();
   form.querySelector('[data-medicine-search]').addEventListener('input', event => {
     const query = event.target.value.trim().toLowerCase();
     for (const item of medicine.options) {

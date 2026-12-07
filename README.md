@@ -80,13 +80,14 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 ## Medicine stock and dispensing
 
 - The administrator registers medicines and selling prices under Medicines. Each medicine has a fixed stock unit. The pharmacist records deliveries by batch number and expiry date. The catalogue shows low stock and expired quantities.
-- Doctors prescribe from an open consultation. Each entry retains the medicine details and price at the time it was issued. Pharmacists may fill a prescription in parts and use more than one batch. A batch can be used through its recorded expiry date in East Africa Time.
-- Stock, the prescription and the dispensing record update in one transaction. Retrying the same submission is counted once. Cashiers can invoice prescribed quantities through Billing.
+- Doctors see the available quantity when choosing a medicine. Prescriptions retain the price at the time they were issued. Availability excludes reserved stock and batches past their expiry date in East Africa Time.
+- In Pharmacy, open the prescription and confirm the quantity to reserve. The system allocates the earliest-expiring usable stock first, across batches when needed. If there is only enough stock for part of the prescription, confirm a smaller quantity with the patient's agreement. The remaining quantity stays open.
+- In Billing, open the patient's visit, issue the reserved medicine invoice and record the full payment. Pharmacy can then confirm handover. An unpaid reservation can be released manually. It expires after 30 minutes or at batch expiry, whichever comes first. When the relevant screens are next opened, expired unpaid stock is released and any unpaid medicine invoice is cancelled. Paid stock stays reserved for pickup. If a paid batch later expires, Pharmacy and Billing must resolve it before handover.
 
 ## Billing and receipts
 
-- An administrator sets service prices under Service prices. A cashier opens Billing, finds a checked-in visit and selects unbilled services, lab orders or prescriptions. Each source can be billed once per visit. The medicine charge uses the prescribed quantity, and lab and medicine lines use the prices captured when they were ordered.
-- Invoices preserve the selected details and prices. Cashiers can record full or partial payments in TZS. Non-cash payments need a transaction reference. This release records payments already received by staff without connecting to a payment provider or changing clinical and dispensing access based on payment status.
+- An administrator sets service prices under Service prices. In Billing, a cashier opens a checked-in visit to invoice services and lab orders. Prescriptions created before stock confirmation was introduced keep their existing dispensing-based billing. New prescriptions are charged on a separate reservation invoice, and handover adds no second charge.
+- Invoices preserve the selected details and prices. Cashiers record payments in TZS. Medicine reservation invoices require full payment, and other invoices accept partial payments. Non-cash payments need a transaction reference.
 - Each payment issues its own printable receipt with the amount paid and the balance at the time of payment. Older receipts retain the original balance. Payment reversals, refunds and insurance are outside this phase.
 
 ## Reports and exports

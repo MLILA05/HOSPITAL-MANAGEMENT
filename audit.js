@@ -13,6 +13,7 @@ const actions = Object.freeze({
   'lab.entered': 'Laboratory revision entered', 'lab.verified': 'Laboratory result verified',
   'lab.published': 'Laboratory result published', 'medicine.catalogue': 'Medicine saved',
   'pharmacy.prescribed': 'Prescription issued', 'pharmacy.receipt': 'Medicine stock received', 'pharmacy.dispense': 'Medicine dispensed',
+  'pharmacy.reserved': 'Medicine stock reserved', 'pharmacy.released': 'Medicine reservation released',
   'billing.service': 'Service price saved', 'billing.rules': 'Billing rules updated', 'billing.consultation_fee': 'Consultation fee saved', 'billing.invoice': 'Invoice issued', 'billing.payment': 'Payment recorded',
   'report.exported': 'Report exported',
 });

@@ -2,6 +2,7 @@ import { ObjectId } from 'mongodb';
 import { availableDoctors, can } from './roles.js';
 import { effectiveLabPrice } from './laboratory.js';
 import { availableConsultationFees } from './consultation-fees.js';
+import { releaseExpiredReservations } from './medicine-reservations.js';
 import { patientId, patientSearch } from './patients.js';
 import { consultationPage, errorPage, visitListPage, walkInPage } from './views.js';
 
@@ -151,7 +152,8 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
   }
 
   async function renderConsultation(req, res, record, { status = 200, ...options } = {}) {
-    const { labTests, medicines } = await getDatabase();
+    const db = await getDatabase();
+    const { labTests, medicines, medicineBatches } = db;
     const active = { active: true };
     const [tests, products] = record.visit.status === 'closed' ? [[], []] : await Promise.all([
       labTests.find(active, { projection: { code: 1, name: 1, priceMinor: 1, priceHistory: 1 } }).sort({ name: 1, _id: 1 }).toArray(),
@@ -159,11 +161,20 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
         .sort({ name: 1, _id: 1 }).toArray(),
     ]);
     const date = eatNow().slice(0, 10);
+    const medicineIds = products.map(item => item._id);
+    if (medicineIds.length) await releaseExpiredReservations(db, { medicineId: { $in: medicineIds } });
+    const availability = await medicineBatches.aggregate([
+      { $match: { medicineId: { $in: medicineIds }, expiresOn: { $gte: date }, quantity: { $gt: 0 } } },
+      { $group: { _id: '$medicineId', quantity: { $sum: '$quantity' } } },
+    ]).toArray();
+    const stock = new Map(availability.map(batch => [batch._id.toString(), batch.quantity]));
     const priced = items => items.map(item => ({ ...item, priceMinor: effectiveLabPrice(item, date) }))
       .filter(item => item.priceMinor !== null);
     const fees = await feesForVisit(record, date);
     res.status(status).send(consultationPage(req.context, record, {
-      ...options, fees, tests: priced(tests), products: priced(products), orderId: new ObjectId().toString(),
+      ...options, fees, tests: priced(tests),
+      products: priced(products).map(item => ({ ...item, available: stock.get(item._id.toString()) ?? 0 })),
+      orderId: new ObjectId().toString(),
       prescriptionId: new ObjectId().toString(),
     }));
   }

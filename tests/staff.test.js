@@ -350,6 +350,7 @@ test('hospital workflows enforce role-based access through reporting and exports
       medicineId, batchKey: 'QA-OLD', batchNumber: 'QA-OLD', expiresOn: '2000-01-01', quantity: 10,
     });
     const doctorPrescription = await legacyDoctor.request(consultPath);
+    assert.match(doctorPrescription.body, /data-available="5"/);
     const prescriptionId = doctorPrescription.body.match(/name="prescriptionId" value="([a-f\d]{24})"/)[1];
     const rxUrl = '/visits/' + intake + '/prescriptions';
     const pharmacyUrl = '/pharmacy/' + intake + '/' + prescriptionId;
@@ -359,6 +360,9 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal((await legacyDoctor.request(rxUrl, directions)).location, consultPath + '?notice=prescribed');
     assert.equal((await legacyDoctor.request(rxUrl, directions)).location, consultPath + '?notice=prescribed');
     assert.equal((await appointments.findOne({ _id: new ObjectId(intake) })).visit.prescriptions.length, 1);
+    // Exercise the direct dispensing path for a prescription created before stock confirmation was introduced.
+    await appointments.updateOne({ _id: new ObjectId(intake), 'visit.prescriptions._id': new ObjectId(prescriptionId) },
+      { $unset: { 'visit.prescriptions.$.stockConfirmation': '' } });
     assert.equal((await employeeBrowser.request(pharmacyUrl)).status, 403);
     assert.match((await pharmacist.request('/pharmacy?q=' + patientNumber)).body, /Sample Medicine/);
     assert.equal((await admin.request('/medicines/' + medicineId, { ...product, price: '200.50', revision: '0', active: 'yes' })).status, 303);
@@ -615,24 +619,64 @@ test('hospital workflows enforce role-based access through reporting and exports
     const gatedRxForm = await legacyDoctor.request(newConsultation);
     const newRxId = gatedRxForm.body.match(/name="prescriptionId" value="([a-f\d]{24})"/)[1];
     assert.equal((await legacyDoctor.request('/visits/' + bookedToday + '/prescriptions', {
-      ...directions, prescriptionId: newRxId, quantity: '1',
+      ...directions, prescriptionId: newRxId, quantity: '3',
     })).status, 303);
     const gatePharmacyUrl = '/pharmacy/' + bookedToday + '/' + newRxId;
     assert.equal((await pharmacist.request(stockUrl, {
       ...receipt, receiptId: new ObjectId().toString(), batchNumber: 'QA-C', quantity: '1',
     })).status, 303);
     const batchC = await medicineBatches.findOne({ medicineId, batchKey: 'QA-C' });
-    const gatedDispense = { dispenseId: new ObjectId().toString(), batchId: batchC._id, quantity: '1' };
-    assert.match((await pharmacist.request(gatePharmacyUrl)).body, /clear any other outstanding visit invoices/);
-    assert.equal((await pharmacist.request(gatePharmacyUrl, gatedDispense)).status, 409);
+    const holdPath = gatePharmacyUrl + '/reservation';
+    const reservation = new ObjectId();
+    const holdFields = { reservationId: reservation, action: 'reserve', quantity: '1' };
+    const medicineInvoiceRoute = key => feeVisit + '/medicine/' + key;
+    assert.match((await pharmacist.request(gatePharmacyUrl)).body, /Confirm a smaller quantity/);
+    assert.equal((await cashier.request(medicineInvoiceRoute(reservation), {})).status, 409);
+    assert.equal((await pharmacist.request(holdPath, { ...holdFields, quantity: '2' })).status, 409);
     assert.equal((await medicineBatches.findOne({ _id: batchC._id })).quantity, 1);
+    const reserveResults = await Promise.all([pharmacist.request(holdPath, holdFields), pharmacist.request(holdPath, holdFields)]);
+    assert.ok(reserveResults.every(result => result.location === gatePharmacyUrl + '?notice=reserved'));
+    assert.equal((await medicineBatches.findOne({ _id: batchC._id })).quantity, 0);
+    assert.match((await legacyDoctor.request(newConsultation)).body, /data-available="0"/);
+    assert.match((await cashier.request(feeVisit)).body, /Medicines confirmed by Pharmacy/);
+    const issue = await cashier.request(medicineInvoiceRoute(reservation), {});
+    const expiredInvoice = '/billing/invoices/' + reservation;
+    assert.equal(issue.location, expiredInvoice + '?notice=issued');
+    await stockMovements.updateOne({ _id: reservation }, { $set: { expiresAt: new Date(0) } });
+    assert.equal((await cashier.request(expiredInvoice + '/payments', {
+      paymentId: new ObjectId().toString(), method: 'cash', amount: '200.50',
+    })).status, 409);
+    assert.equal((await invoices.findOne({ _id: reservation })).status, 'cancelled');
+    assert.equal((await medicineBatches.findOne({ _id: batchC._id })).quantity, 1);
+    const { insertedId: batchD } = await medicineBatches.insertOne({
+      medicineId, batchKey: 'QA-D', batchNumber: 'QA-D', expiresOn: '2099-01-01', quantity: 1,
+    });
+    const paidReservation = new ObjectId();
+    assert.equal((await pharmacist.request(holdPath, { ...holdFields, quantity: '2', reservationId: paidReservation })).status, 303);
+    const heldAcrossBatches = await stockMovements.findOne({ _id: paidReservation });
+    assert.deepEqual(heldAcrossBatches.allocations.map(line => line.batchId.toString()), [batchC._id.toString(), batchD.toString()]);
+    const medicineInvoice = '/billing/invoices/' + paidReservation;
+    assert.equal((await cashier.request(medicineInvoiceRoute(paidReservation), {})).location, medicineInvoice + '?notice=issued');
+    assert.equal((await cashier.request(medicineInvoiceRoute(paidReservation), {})).location, medicineInvoice + '?notice=issued');
+    assert.equal((await cashier.request(medicineInvoice + '/payments', {
+      paymentId: new ObjectId().toString(), method: 'cash', amount: '100',
+    })).status, 409);
+    const handover = { reservationId: paidReservation, action: 'hand-over' };
+    assert.equal((await pharmacist.request(holdPath, handover)).status, 409);
+    await recordCash(medicineInvoice, '401.00');
+    assert.equal((await pharmacist.request(holdPath, { ...handover, action: 'release' })).status, 409);
+    assert.match((await pharmacist.request(gatePharmacyUrl)).body, /clear any other outstanding visit invoices/);
+    assert.equal((await pharmacist.request(holdPath, handover)).status, 409);
     await recordCash('/billing/invoices/' + feeInvoiceId, '1200.25');
-    assert.equal((await pharmacist.request(gatePharmacyUrl, gatedDispense)).status, 303);
-    const medsInvoice = new ObjectId().toString();
-    assert.equal((await cashier.request(feeVisit, { invoiceId: medsInvoice, mode: 'automatic' })).status, 303);
-    const finalMedicineInvoice = await invoices.findOne({ _id: new ObjectId(medsInvoice) });
-    assert.equal(finalMedicineInvoice.totalMinor, 20050);
-    assert.deepEqual(finalMedicineInvoice.chargeKeys, ['dispense:' + gatedDispense.dispenseId]);
+    assert.equal((await pharmacist.request(holdPath, handover)).status, 303);
+    assert.equal((await pharmacist.request(holdPath, handover)).status, 303);
+    assert.equal((await medicineBatches.findOne({ _id: batchC._id })).quantity, 0);
+    assert.equal((await medicineBatches.findOne({ _id: batchD })).quantity, 0);
+    assert.equal(await stockMovements.countDocuments({ reservationId: paidReservation, type: 'dispense' }), 2);
+    assert.equal((await cashier.request(feeVisit, { invoiceId: new ObjectId().toString(), mode: 'automatic' })).status, 409);
+    const finalMedicineInvoice = await invoices.findOne({ _id: paidReservation });
+    assert.equal(finalMedicineInvoice.totalMinor, 40100);
+    assert.deepEqual(finalMedicineInvoice.chargeKeys, ['reservation:' + paidReservation]);
     assert.equal((await admin.request('/billing-rules', { revision: '1' })).status, 303);
     assert.equal((await cashier.request('/price-management')).status, 403);
     const fullHistory = await admin.request('/price-management');
@@ -682,7 +726,7 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal(audit.status, 200);
     assert.match(audit.body, /Payment recorded/);
     assert.doesNotMatch(audit.body, /SAMPLE-MOBILE-REF|Sample diagnosis|Test-personal-password/);
-    assert.equal(await auditLogs.countDocuments({ action: 'billing.payment' }), 5);
+    assert.equal(await auditLogs.countDocuments({ action: 'billing.payment' }), 6);
     assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice', target: invoiceId }), 1);
     assert.equal(await auditLogs.countDocuments({ action: 'billing.invoice', target: feeInvoiceId }), 1);
     assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.receipt' }), 3);

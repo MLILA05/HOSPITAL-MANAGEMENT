@@ -33,6 +33,7 @@ export async function connectDatabase() {
       stockMovements.createIndex({ medicineId: 1, createdAt: -1, _id: -1 }),
       stockMovements.createIndex({ prescriptionId: 1, createdAt: -1 }),
       stockMovements.createIndex({ visitId: 1, type: 1, createdAt: 1 }),
+      stockMovements.createIndex({ type: 1, status: 1, expiresAt: 1 }),
       appointments.createIndex({ 'visit.prescriptions.status': 1 }, { sparse: true }),
       labTests.createIndex({ code: 1 }, { unique: true }),
       labTests.createIndex({ nameKey: 1 }, { unique: true }),

@@ -3,6 +3,7 @@ import { writeAudit } from './audit.js';
 import { can } from './roles.js';
 import { pharmacyPaymentBlock } from './billing-rules.js';
 import { effectiveLabPrice as effectiveMedicinePrice, parsePrice } from './laboratory.js';
+import { handOverReservation, releaseExpiredReservations, releaseReservation, reserveMedicine, ReservationConflict, reservationType } from './medicine-reservations.js';
 import { patientId } from './patients.js';
 import { errorPage, medicinePage, pharmacyQueuePage, prescriptionPage, stockPage } from './views.js';
 
@@ -30,13 +31,15 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     res.status(409).send(errorPage(req.context, 'Pharmacy record changed', message));
 
   async function showMedicines(req, res, { editing, values = {}, error, status = 200 } = {}) {
-    const { medicines, medicineBatches } = await getDatabase();
+    const db = await getDatabase();
+    const { medicines, medicineBatches } = db;
     const q = field(req.query.q).slice(0, 120);
     const page = pageNumber(req.query.page);
     const search = q ? new RegExp(RegExp.escape(q), 'i') : null;
     const filter = search ? { $or: [{ name: search }, { code: search }, { genericName: search }, { brandName: search }, { category: search }] } : {};
     const results = await medicines.find(filter).sort({ name: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     const rows = results.slice(0, pageSize);
+    await releaseExpiredReservations(db, { medicineId: { $in: rows.map(row => row._id) } });
     const stock = await medicineBatches.aggregate([
       { $match: { medicineId: { $in: rows.map(row => row._id) }, quantity: { $gt: 0 } } },
       { $group: { _id: '$medicineId',
@@ -124,12 +127,15 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
   app.post('/medicines/:id', signedIn, manage, checkCsrf, saveMedicine);
 
   async function showStock(req, res, medicine, { values = {}, error, status = 200 } = {}) {
-    const { medicineBatches, stockMovements } = await getDatabase();
+    const db = await getDatabase();
+    const { medicineBatches, stockMovements } = db;
+    await releaseExpiredReservations(db, { medicineId: medicine._id });
     const page = pageNumber(req.query.page);
     const [batches, movements] = await Promise.all([
       medicineBatches.find({ medicineId: medicine._id }).sort({ expiresOn: 1, batchKey: 1 })
         .skip((page - 1) * pageSize).limit(pageSize + 1).toArray(),
-      stockMovements.find({ medicineId: medicine._id }).sort({ createdAt: -1, _id: -1 }).limit(20).toArray(),
+      stockMovements.find({ medicineId: medicine._id, type: { $in: ['receipt', 'dispense'] } })
+        .sort({ createdAt: -1, _id: -1 }).limit(20).toArray(),
     ]);
     const receipts = await stockMovements.aggregate([
       { $match: { medicineId: medicine._id, type: 'receipt', batchId: { $in: batches.map(batch => batch._id) } } },
@@ -244,7 +250,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     }, { $push: { 'visit.prescriptions': {
       _id: prescriptionId, medicineId, medicineName: medicine.name, medicineCode: medicine.code,
       strength: medicine.strength, dosageForm: medicine.dosageForm, stockUnit: medicine.stockUnit,
-      priceMinor, ...directions, quantity, dispensedQuantity: 0,
+      priceMinor, ...directions, quantity, dispensedQuantity: 0, stockConfirmation: true,
       status: 'issued', createdAt: new Date(), createdBy: doctorId,
     } } });
     if (!saved.modifiedCount) {
@@ -298,17 +304,22 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
 
   async function showPrescription(req, res, found, { values = {}, error, status = 200 } = {}) {
     const db = await getDatabase();
-    const { medicineBatches, stockMovements } = db;
-    const { prescription, visit } = found;
-    const [batches, movements] = await Promise.all([
+    const { medicineBatches, stockMovements, invoices } = db;
+    await releaseExpiredReservations(db, { medicineId: found.prescription.medicineId });
+    const { prescription, visit } = await loadPrescription(req) || found;
+    const [batches, movements, reservation, invoice] = await Promise.all([
       medicineBatches.find({ medicineId: prescription.medicineId, expiresOn: { $gte: today() }, quantity: { $gt: 0 } })
         .sort({ expiresOn: 1, batchKey: 1 }).toArray(),
       stockMovements.find({ prescriptionId: prescription._id, type: 'dispense' }).sort({ createdAt: -1, _id: -1 }).toArray(),
+      prescription.reservationId && stockMovements.findOne({ _id: prescription.reservationId, type: reservationType }),
+      prescription.reservationId && invoices.findOne({ _id: prescription.reservationId, medicineReservationId: prescription.reservationId }),
     ]);
     const paymentBlock = prescription.status === 'issued' ? await pharmacyPaymentBlock(db, visit._id) : '';
-    res.status(status).send(prescriptionPage(req.context, found, { paymentBlock,
-      batches, movements, values, error, dispenseId: values.dispenseId || new ObjectId().toString(),
-      notice: req.query.notice === 'dispensed' ? 'Dispensing recorded.' : '',
+    res.status(status).send(prescriptionPage(req.context, { visit, prescription }, { paymentBlock,
+      batches, movements, values, error, reservation, invoice, batchDate: today(),
+      dispenseId: values.dispenseId || new ObjectId().toString(),
+      notice: ({ dispensed: 'Dispensing recorded.', reserved: 'Stock reserved. Billing can now issue the medicine invoice.',
+        released: 'Reservation released and unpaid invoice cancelled, if one was issued.' })[req.query.notice],
     }));
   }
 
@@ -318,10 +329,51 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     return showPrescription(req, res, found);
   });
 
+  app.post('/pharmacy/:visitId/:prescriptionId/reservation', signedIn, dispense, checkCsrf, async (req, res) => {
+    const found = await loadPrescription(req);
+    if (!found?.prescription.stockConfirmation) return missing(req, res);
+    const db = await getDatabase();
+    const key = oid(field(req.body.reservationId, 24));
+    const quantity = integer(field(req.body.quantity, 7));
+    const { action } = req.body;
+    const actor = req.context.user;
+    const redirect = notice => res.redirect(303, '/pharmacy/' + found.visit._id + '/' + found.prescription._id + '?notice=' + notice);
+    const fail = (error, status) => showPrescription(req, res, found, { error, status });
+    if (!key || !['reserve', 'release', 'hand-over'].includes(action) || (action === 'reserve' && !quantity)) {
+      return fail('Select a valid action and enter a positive whole-number quantity for a new reservation.', 400);
+    }
+    await releaseExpiredReservations(db, { medicineId: found.prescription.medicineId });
+    try {
+      await db.client.withSession(session => session.withTransaction(async () => {
+        const { prescription, visit } = await loadPrescription(req, session) || {};
+        if (!prescription?.stockConfirmation) throw new ReservationConflict('The prescription is unavailable.');
+        if (action === 'reserve') return reserveMedicine(db, session, { key, visit, prescription, quantity, actor, date: today() });
+        if (action === 'hand-over') {
+          const blocked = await pharmacyPaymentBlock(db, visit._id, session);
+          if (blocked) throw new ReservationConflict(blocked);
+          return handOverReservation(db, session, { key, visit, prescription, actor, date: today() });
+        }
+        const filter = { _id: key, visitId: visit._id, prescriptionId: prescription._id };
+        if (await db.stockMovements.findOne({ ...filter, type: reservationType, status: 'released' }, { session })) return;
+        if (!await releaseReservation(db, session, filter, actor)) {
+          throw new ReservationConflict('Only an unpaid reservation can be released.');
+        }
+      }));
+    } catch (error) {
+      if (error instanceof ReservationConflict) return fail(error.message, 409);
+      if (error.code === 11000) return fail('This form was already used. Refresh the prescription and try again.', 409);
+      throw error;
+    }
+    return redirect({ reserve: 'reserved', release: 'released', 'hand-over': 'dispensed' }[action]);
+  });
+
   app.post('/pharmacy/:visitId/:prescriptionId', signedIn, dispense, checkCsrf, async (req, res) => {
     const found = await loadPrescription(req);
     if (!found) return missing(req, res);
     const { visit, prescription } = found;
+    if (prescription.stockConfirmation) return showPrescription(req, res, found, {
+      error: 'Reserve the stock and settle the medicine invoice before recording handover.', status: 409,
+    });
     const values = {
       dispenseId: field(req.body.dispenseId, 24), batchId: field(req.body.batchId, 24), quantity: field(req.body.quantity, 7),
     };

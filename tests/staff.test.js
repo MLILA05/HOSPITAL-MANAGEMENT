@@ -85,6 +85,14 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal((await admin.request('/appointments')).status, 403);
     assert.equal((await admin.request('/staff/' + adminId + '/edit')).status, 404);
     assert.equal((await browser().request('/departments')).location, '/login');
+    assert.equal((await browser().request('/configuration')).location, '/login');
+    const configuration = await admin.request('/configuration');
+    assert.equal(configuration.status, 200);
+    assert.match(configuration.body, /<h1>Hospital configuration<\/h1>/);
+    for (const path of ['/lab-tests', '/medicines', '/services', '/consultation-fees', '/billing-rules', '/price-management', '/departments']) {
+      assert.ok(configuration.body.includes('class="panel configuration-link" href="' + path + '"'), path);
+      assert.equal((await admin.request(path)).status, 200);
+    }
 
     assert.equal((await admin.request('/departments', { name: 'Outpatient', code: 'OPD' })).location, '/departments?notice=saved');
     assert.equal((await admin.request('/departments', { name: 'outpatient', code: 'OTHER' })).status, 409);
@@ -694,6 +702,35 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal((await legacyDoctor.login('legacydoctor', initialPassword)).status, 401);
     assert.equal((await legacyDoctor.login('legacydoctor', 'Test-reset-password')).location, '/account/password');
     assert.equal(await auditLogs.countDocuments({ action: 'auth.password_reset', target: doctorId.toString() }), 1);
+
+    const resetPath = '/staff/' + employeeId + '/password';
+    const temporaryPassword = 'Test-admin-reset-password';
+    const resetFields = { password: temporaryPassword, confirmPassword: temporaryPassword };
+    assert.equal((await employeeBrowser.request('/configuration')).status, 403);
+    assert.equal((await employeeBrowser.request(resetPath)).status, 403);
+    assert.equal((await employeeBrowser.request(resetPath, resetFields)).status, 403);
+    assert.equal((await admin.request('/staff/' + adminId + '/password', resetFields)).status, 404);
+    const staffReset = await admin.request(resetPath);
+    assert.equal(staffReset.status, 200);
+    assert.match(staffReset.body, /Test Employee/);
+    assert.match((await admin.request('/staff?q=qaemployee')).body, /Reset password for Test Employee/);
+    assert.equal((await admin.request(resetPath, { ...resetFields, csrf: 'invalid' })).status, 403);
+    assert.equal((await admin.request(resetPath, { ...resetFields, confirmPassword: 'mismatch' })).status, 400);
+    assert.equal((await admin.request(resetPath, { password: newPassword, confirmPassword: newPassword })).status, 400);
+    assert.equal((await admin.request(resetPath, resetFields)).location, '/staff?notice=password_reset');
+    assert.equal((await employeeBrowser.request('/dashboard')).location, '/login');
+    assert.equal((await employeeBrowser.login(employee.username, newPassword)).status, 401);
+    assert.equal((await employeeBrowser.login(employee.username, temporaryPassword)).location, '/account/password');
+    assert.equal((await employeeBrowser.request('/dashboard')).location, '/account/password');
+    assert.equal((await employeeBrowser.request('/account/password')).status, 200);
+    assert.equal((await employeeBrowser.request('/account/password', {
+      currentPassword: temporaryPassword, newPassword, confirmPassword: newPassword,
+    })).location, '/login?password=changed');
+    assert.equal((await employeeBrowser.login(employee.username, newPassword)).location, '/dashboard');
+    assert.equal((await employeeBrowser.request('/dashboard')).status, 200);
+    const resetAudit = await auditLogs.findOne({ action: 'staff.password_reset', target: employeeId });
+    assert.equal(resetAudit.actorId.toString(), adminId.toString());
+    assert.doesNotMatch(JSON.stringify(resetAudit), /Test-admin-reset-password/);
 
     const throttleBrowser = browser();
     await throttleBrowser.request('/login');

@@ -1,8 +1,9 @@
 import { ObjectId } from 'mongodb';
-import { acceptablePassword, hashPassword } from './auth.js';
+import { acceptablePassword, hashPassword, verifyPassword } from './auth.js';
+import { writeAudit } from './audit.js';
 import { can, roles, userRoles } from './roles.js';
 import { formatPrice } from './laboratory.js';
-import { dashboardPage, departmentsPage, staffPage } from './views.js';
+import { dashboardPage, departmentsPage, errorPage, hospitalConfigurationPage, staffPage, staffPasswordPage } from './views.js';
 
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
 const objectId = value => /^[a-f0-9]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
@@ -29,6 +30,9 @@ const pageSize = 20;
 export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermission, checkCsrf, today }) {
   const manageStaff = requirePermission('staff.manage');
   const manageDepartments = requirePermission('departments.manage');
+
+  app.get('/configuration', signedIn, requirePermission('services.manage'), (req, res) =>
+    res.send(hospitalConfigurationPage(req.context)));
 
   app.get('/dashboard', signedIn, async (req, res) => {
     const { staff, departments, patients, appointments, medicines, medicineBatches, invoices, payments } = await getDatabase();
@@ -102,7 +106,10 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
         .sort({ name: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray(),
       departments.find({}, { projection: { name: 1, active: 1 } }).sort({ name: 1 }).toArray(),
     ]);
-    const message = { created: 'Staff account created.', updated: 'Staff account updated.' }[req.query.notice];
+    const message = {
+      created: 'Staff account created.', updated: 'Staff account updated.',
+      password_reset: 'Password reset. The staff member must choose a new password at their next sign-in.',
+    }[req.query.notice];
     res.status(status).send(staffPage(req.context, {
       rows: rows.slice(0, pageSize), units, message: typeof message === 'string' ? message : '',
       page, hasNext: rows.length > pageSize && page < 100000, q, values, error, editing,
@@ -110,6 +117,47 @@ export function registerStaffRoutes(app, { getDatabase, signedIn, requirePermiss
   }
 
   app.get('/staff', signedIn, manageStaff, (req, res) => renderStaff(req, res));
+
+  async function staffPassword(req, res) {
+    const employeeId = objectId(req.params.id);
+    const { client, staff, sessions, auditLogs } = await getDatabase();
+    const criteria = { _id: employeeId, ...managed, active };
+    const employee = employeeId && await staff.findOne(criteria, {
+      projection: { name: 1, username: 1, ...(req.method === 'POST' ? { passwordHash: 1, authVersion: 1 } : {}) },
+    });
+    if (!employee) return res.status(404).send(errorPage(req.context, 'Staff account unavailable',
+      'Open Staff and select an active staff account to reset its password.'));
+    const render = (status, error) => res.status(status).send(staffPasswordPage(req.context, employee, error));
+    if (req.method === 'GET') return render(200);
+
+    const { password, confirmPassword } = req.body ?? {};
+    if (!acceptablePassword(password) || password !== confirmPassword) {
+      return render(400, 'Use at least 12 characters and at most 72 UTF-8 bytes. Enter the same password in both fields.');
+    }
+    if (await verifyPassword(password, employee.passwordHash)) {
+      return render(400, 'Choose a temporary password that differs from the current password.');
+    }
+    const passwordHash = await hashPassword(password);
+    const actor = req.context.user;
+    const changed = await client.withSession(session => session.withTransaction(async () => {
+      const result = await staff.updateOne({
+        ...criteria, passwordHash: employee.passwordHash ?? { $exists: false },
+        authVersion: employee.authVersion ?? { $exists: false },
+      }, {
+        $set: { passwordHash, mustChangePassword: true, updatedAt: new Date(), updatedBy: actor._id },
+        $inc: { authVersion: 1 },
+      }, { session });
+      if (!result.modifiedCount) return false;
+      await sessions.deleteMany({ staffId: employeeId }, { session });
+      await writeAudit(auditLogs, actor, 'staff.password_reset', employeeId, session);
+      return true;
+    }));
+    if (!changed) return render(409, 'The account changed while you were resetting its password. Open Staff and try again.');
+    return res.redirect(303, '/staff?notice=password_reset');
+  }
+
+  app.get('/staff/:id/password', signedIn, manageStaff, staffPassword);
+  app.post('/staff/:id/password', signedIn, manageStaff, checkCsrf, staffPassword);
 
   app.post('/staff', signedIn, manageStaff, checkCsrf, async (req, res) => {
     const { staff, departments } = await getDatabase();

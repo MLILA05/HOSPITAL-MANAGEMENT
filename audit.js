@@ -2,6 +2,7 @@ const actions = Object.freeze({
   'auth.login': 'Staff sign-in', 'auth.logout': 'Staff sign-out',
   'auth.password_changed': 'Password changed', 'auth.password_reset': 'Operator password reset',
   'staff.created': 'Staff account created', 'staff.updated': 'Staff account updated',
+  'staff.password_reset': 'Staff password reset by administrator',
   'department.updated': 'Department saved', 'patient.registered': 'Patient registered', 'patient.updated': 'Patient details changed',
   'appointment.requested': 'Appointment requested', 'appointment.approved': 'Appointment approved',
   'appointment.cancelled': 'Appointment cancelled', 'visit.checked_in': 'Appointment checked in',

@@ -388,6 +388,40 @@ function pageLinks(path, page, hasNext, query = '', filters = {}) {
 const accountStatus = active => active === false
   ? '<span class="badge cancelled">Inactive</span>' : '<span class="badge approved">Active</span>';
 
+export function hospitalConfigurationPage(context) {
+  const sections = [
+    ['laboratory.catalog', '/lab-tests', 'Lab tests', 'Manage tests, prices and effective dates.', 'lab'],
+    ['medicines.manage', '/medicines', 'Medicines', 'Manage the medicine catalogue and selling prices.', 'medicine'],
+    ['services.manage', '/services', 'Service prices', 'Set prices for other hospital services.', 'payment'],
+    ['services.manage', '/consultation-fees', 'Consultation fees', 'Set fees by consultation type and department.', 'care'],
+    ['services.manage', '/billing-rules', 'Billing rules', 'Choose when laboratory and pharmacy services require payment.', 'departments'],
+    ['services.manage', '/price-management', 'Price history', 'Review current, previous and scheduled catalogue prices.', 'clock'],
+    ['departments.manage', '/departments', 'Departments', 'Manage department names, codes and status.', 'staff'],
+  ].filter(([permission]) => can(context.user, permission));
+  return layout({ ...context, title: 'Hospital configuration', active: '/configuration', content: `
+    ${titleBlock('Hospital configuration', 'Manage departments, catalogues, prices and billing rules.')}
+    <nav class="configuration-grid" aria-label="Configuration sections">${sections.map(([, path, title, description, icon]) =>
+      `<a class="panel configuration-link" href="${path}">${uiIcon(icon)}
+        <strong>${title}</strong><span>${description}</span></a>`).join('')}</nav>` });
+}
+
+export function staffPasswordPage(context, employee, error) {
+  return layout({ ...context, title: 'Reset staff password', active: '/staff', content: `
+    ${titleBlock('Reset staff password', escape(employee.name) + ' · ' + escape(employee.username))}
+    <section class="panel form-panel">
+      <p>This signs the staff member out of existing sessions. They must choose a new password at their next sign-in.</p>
+      ${flash(null, error)}
+      <form class="stack" method="post" action="/staff/${employee._id}/password">
+        ${csrfField(context.csrf)}
+        <label>Temporary password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="72">
+          <span class="field-help">Use at least 12 characters and at most 72 UTF-8 bytes.</span></label>
+        <label>Confirm temporary password<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="72"></label>
+        <div class="form-actions"><button class="button primary" type="submit">Reset password</button>
+          <a class="button secondary" href="/staff">Cancel</a></div>
+      </form>
+    </section>` });
+}
+
 export function staffPage(context, { rows, units, page, hasNext, q, values, error, message, editing }) {
   const selected = new Set(values.roles ?? []);
   const unitNames = new Map(units.map(unit => [unit._id.toString(), unit.name]));
@@ -398,7 +432,11 @@ export function staffPage(context, { rows, units, page, hasNext, q, values, erro
     <td>${escape(unitNames.get(user.departmentId?.toString()) || 'Unassigned')}</td>
     <td>${accountStatus(user.active)}</td>
     <td>${userRoles(user).includes('admin') ? 'Operator managed' :
-      `<a class="button secondary compact" href="/staff/${user._id}/edit" aria-label="Edit ${escape(user.name)}">Edit</a>`}</td>
+      `<div class="row-actions">
+        <a class="button secondary compact" href="/staff/${user._id}/edit" aria-label="Edit ${escape(user.name)}">Edit</a>
+        ${user.active !== false ? `<a class="button secondary compact" href="/staff/${user._id}/password"
+          aria-label="Reset password for ${escape(user.name)}">Reset password</a>` : ''}
+      </div>`}</td>
   </tr>`).join('');
 
   return layout({ ...context, title: 'Staff', active: '/staff', content: `

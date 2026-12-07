@@ -7,6 +7,17 @@ document.addEventListener('click', event => {
   if (event.target.closest('[data-print]')) window.print();
 });
 
+const passwordToggle = document.querySelector('.sign-in-password-toggle');
+if (passwordToggle) {
+  const password = document.getElementById(passwordToggle.getAttribute('aria-controls'));
+  passwordToggle.hidden = false;
+  passwordToggle.addEventListener('click', () => {
+    const show = password.type === 'password';
+    password.type = show ? 'text' : 'password';
+    passwordToggle.textContent = show ? 'Hide' : 'Show';
+  });
+}
+
 for (const form of document.querySelectorAll('[data-lab-order]')) {
   const filter = form.querySelector('[data-test-filter]');
   const choices = [...form.querySelectorAll('[data-test-choice]')];

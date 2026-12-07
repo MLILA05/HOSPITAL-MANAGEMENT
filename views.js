@@ -43,6 +43,7 @@ function uiIcon(name) {
 function layout({ title, active, user, csrf, content, staffLayout = '' }) {
   const compact = staffLayout === 'dashboard' || staffLayout === 'medicines';
   const dashboard = staffLayout === 'dashboard';
+  const signIn = staffLayout === 'sign-in';
   const navigation = user && !user.mustChangePassword ? `<nav id="main-navigation" aria-label="Main navigation">
       ${navLink('/dashboard', 'Dashboard', active)}
       ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
@@ -70,11 +71,13 @@ function layout({ title, active, user, csrf, content, staffLayout = '' }) {
     </div>` : '';
   return `<!doctype html>
   <html lang="en-TZ"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${escape(title)} | Hospital Management System</title><link rel="stylesheet" href="/assets/style.css">
+    <title>${escape(title)} | ${signIn ? 'Salvare Hospital' : 'Hospital Management System'}</title><link rel="stylesheet" href="/assets/style.css">
     <script defer src="/assets/app.js"></script>
-  </head><body class="${user ? 'staff-page' : 'login-page'}${compact ? ' compact-staff ' + staffLayout + '-page' : ''}">
+  </head><body class="${user ? 'staff-page' : 'login-page'}${compact ? ' compact-staff ' + staffLayout + '-page' : ''}${signIn ? ' salvare-sign-in' : ''}">
     <header class="site-header"><div class="shell header-inner">
-      ${compact ? `<a class="brand" href="/dashboard"><img class="staff-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="76" height="40"><span>Hospital Management</span></a>
+      ${signIn ? `<a class="brand" href="/"><img class="sign-in-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="887" height="443"></a>
+      <a class="sign-in-website" href="/"><span aria-hidden="true">←</span> Hospital website</a>`
+      : compact ? `<a class="brand" href="/dashboard"><img class="staff-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="76" height="40"><span>Hospital Management</span></a>
       <button type="button" class="button secondary staff-menu-trigger" aria-label="Open menu" aria-controls="staff-menu" aria-expanded="false">${uiIcon('menu')}</button>
       <dialog id="staff-menu" class="navigation-drawer staff-menu" aria-labelledby="staff-menu-title">
         <div class="drawer-heading"><h2 id="staff-menu-title">Menu</h2><form method="dialog"><button class="button secondary">Close</button></form></div>
@@ -98,17 +101,33 @@ const titleBlock = (title, description, action = '') => `
   <div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
 
 export function loginPage({ username = '', error, csrf, message }) {
-  return layout({ title: 'Staff sign in', content: `
-    <section class="panel login-panel">
-      <h1>Staff sign in</h1><p>Sign in with your individual hospital staff account.</p>
-      ${flash(message, error)}
-      <form class="stack" method="post" action="/login">
-        ${csrfField(csrf)}
-        <label>Username<input name="username" value="${escape(username)}" autocomplete="username" required maxlength="40"></label>
-        <label>Password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
-        <button class="button primary">Sign in</button>
-      </form>
-    </section>` });
+  return layout({ title: 'Staff sign in', staffLayout: 'sign-in', content: `
+    <div class="sign-in-layout">
+      <section class="sign-in-form-panel" aria-labelledby="sign-in-title">
+        <div class="sign-in-content">
+          <h1 id="sign-in-title">Staff sign in</h1>
+          <p>Use your hospital staff account to open the dashboard.</p>
+          ${flash(message, error)}
+          <form class="stack sign-in-form" method="post" action="/login">
+            ${csrfField(csrf)}
+            <label>Username<input name="username" value="${escape(username)}" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="40"></label>
+            <div class="sign-in-password">
+              <label for="staff-password">Password</label>
+              <div class="sign-in-password-field">
+                <input id="staff-password" type="password" name="password" autocomplete="current-password" maxlength="128" required>
+                <button class="sign-in-password-toggle" type="button" aria-controls="staff-password" hidden>Show</button>
+              </div>
+            </div>
+            <button class="button primary sign-in-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+          </form>
+          <p class="sign-in-help">Need help signing in? Contact your system administrator.</p>
+        </div>
+      </section>
+      <figure class="sign-in-photo">
+        <img src="/assets/hospital/team.webp" alt="A doctor and nurses speaking at a hospital reception desk" width="1100" height="733">
+        <figcaption>Illustrative healthcare team photograph</figcaption>
+      </figure>
+    </div>` });
 }
 
 export function passwordPage(context, error) {

@@ -26,6 +26,7 @@ const escape = value => String(value).replace(/[&<>"']/g, character => ({
 })[character]);
 const asset = name => '/assets/hospital/' + name;
 const env = name => process.env['HOSPITAL_PUBLIC_' + name]?.trim() || '';
+const hospitalName = 'Salvare Hospital';
 
 function publicUrl(value) {
   try {
@@ -51,7 +52,7 @@ function publicDetails() {
   const publishedServices = env('SERVICES').split(',').map(item => item.trim());
   const siteUrl = publicUrl(env('SITE_URL'));
   return {
-    name: env('NAME') || 'Hospital Management System',
+    name: env('NAME') || hospitalName,
     description: env('DESCRIPTION') || 'Find information about hospital departments, preparing for a visit and arranging an appointment.',
     email: /^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(email) ? email : '',
     phone: /^\+?[\d ().-]{5,30}$/.test(phone) ? phone : '',
@@ -112,7 +113,9 @@ function contactSection(details) {
 
 function landingPage(details, today) {
   const { name, description, origin, portal, privacy, terms, social } = details;
-  const brand = `<span class="brand-mark" aria-hidden="true">+</span><span>${escape(name)}</span>`;
+  const brand = name === hospitalName
+    ? `<img class="brand-logo" src="/assets/salvare-hospital.png" alt="${hospitalName}" width="887" height="443">`
+    : `<span>${escape(name)}</span>`;
   const navLinks = links(navigation.map(([id, label]) => ['#' + id, label]));
   const portalLink = portal ? `<a href="${escape(portal)}">Patient Login</a>` : '';
   return `<!doctype html>

@@ -35,7 +35,7 @@ h2 + p { margin-top: 1.1rem; }
 .site-header { border-bottom: 1px solid var(--line); }
 .header-row { display: flex; align-items: center; justify-content: space-between; gap: 1.15rem; padding-block: .9rem; min-height: 5rem; }
 .brand { display: inline-flex; align-items: center; gap: .65rem; color: inherit; font-weight: 750; max-width: 15rem; line-height: 1.2; text-decoration: none; overflow-wrap: anywhere; }
-.brand-mark { display: grid; flex: 0 0 2.55rem; height: 2.55rem; place-items: center; background: var(--teal); color: white; border-radius: .65rem; font: 650 1.75rem/1 system-ui, sans-serif; }
+.brand-logo { width: clamp(7rem, 13vw, 10rem); height: auto; border-radius: .3rem; }
 .desktop-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: clamp(.7rem, 1.6vw, 1.5rem); row-gap: .25rem; }
 .desktop-nav a, .mobile-menu nav a { color: var(--ink); font-size: .92rem; font-weight: 650; text-decoration: none; }
 .desktop-nav a:hover, .mobile-menu a:hover { text-decoration: underline; }

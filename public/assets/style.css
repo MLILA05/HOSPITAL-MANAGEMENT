@@ -220,3 +220,176 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
   .header-inner > .account { margin-left: auto; }
   .metrics { grid-template-columns: minmax(0, 1fr); }
 }
+/* Compact staff pages */
+.compact-staff .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.compact-staff .header-inner {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  min-height: 58px;
+  padding-block: 7px;
+}
+.compact-staff .header-inner > .brand { flex: 0 1 auto; font-size: .9rem; gap: 9px; }
+.staff-logo { width: 76px; height: 40px; object-fit: contain; flex: none; }
+.ui-icon { display: block; flex: none; }
+.compact-staff .header-inner > .staff-menu-trigger { width: 42px; padding: 0; flex: none; }
+.staff-menu .account { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); justify-content: space-between; }
+.staff-menu .account > div { display: block; min-width: 0; }
+.compact-staff :is(.badge, .button) { white-space: nowrap; overflow-wrap: normal; }
+
+.dashboard-main { min-width: 0; padding-block: 18px calc(84px + env(safe-area-inset-bottom)); }
+.dashboard-heading, .dashboard-section, .dashboard-payments, .dashboard-attention { margin-bottom: 16px; }
+.dashboard-heading h1 { font-size: 18px; font-weight: 550; letter-spacing: 0; line-height: 1.35; }
+.dashboard-heading p { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.dashboard-section h2, .dashboard-payments h2 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+.dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.dashboard-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px;
+  min-width: 0;
+}
+.dashboard-card dt { position: relative; padding-right: 21px; color: var(--muted); font-size: 12px; line-height: 1.35; font-weight: 600; }
+.dashboard-card dt .ui-icon { position: absolute; top: 0; right: 0; width: 15px; height: 15px; color: var(--brand); }
+.dashboard-card dd, .dashboard-payments strong {
+  display: block;
+  margin: 5px 0 0;
+  line-height: 1.15;
+  font-size: 24px;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dashboard-card-urgent { border-color: #c38b27; background: #fffcf4; }
+.dashboard-card-urgent dt .ui-icon { color: #825500; }
+.dashboard-attention {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #edcf87;
+  border-radius: 12px;
+  background: #fff4d8;
+  color: #634008;
+}
+.dashboard-attention ul { margin: 0; padding: 0; list-style: none; font-size: 13px; font-weight: 600; }
+.dashboard-attention .button { min-height: 40px; padding: 5px 11px; border-color: #cf9b3e; color: #634008; }
+.dashboard-payments, .dashboard-pharmacy-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.dashboard-payments h2 { margin-bottom: 0; }
+.dashboard-payments p { color: var(--muted); font-size: 12px; margin-top: 5px; }
+.dashboard-payment-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #dcf2e6; color: #17593b; flex: none; }
+.dashboard-pharmacy-row { min-height: 48px; font-size: 13px; }
+.stock-warning { background: #fde8e5; color: #892b28; }
+.dashboard-quick .button { min-height: 44px; font-size: 12px; gap: 6px; padding: 5px; border-color: var(--line); }
+.dashboard-quick .ui-icon { width: 15px; height: 15px; color: var(--brand); }
+.dashboard-more { margin-top: 8px; }
+.dashboard-more summary { cursor: pointer; width: fit-content; color: var(--brand); padding-block: 10px; min-height: 40px; font-size: .875rem; font-weight: 650; }
+.dashboard-more .button { white-space: normal; }
+.dashboard-section { scroll-margin-top: 72px; }
+
+.dashboard-sidebar { display: none; }
+.dashboard-bottom {
+  position: fixed;
+  z-index: 9;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: space-around;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 4px 10px calc(4px + env(safe-area-inset-bottom));
+}
+.dashboard-bottom :is(a, button) {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-width: 44px;
+  min-height: 46px;
+  padding-inline: 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.dashboard-bottom [aria-current], .dashboard-bottom :is(a, button):hover { background: var(--accent); color: var(--brand); }
+
+.medicine-layout { display: grid; gap: 16px; align-items: start; }
+.medicine-layout > * { min-width: 0; }
+.medicine-editor { width: 100%; max-width: none; scroll-margin-top: 72px; }
+.medicine-search { flex-wrap: nowrap; align-items: end; gap: 8px; }
+.medicine-search label:first-child { flex: 1 1 auto; min-width: 0; }
+.medicine-search .button { flex: none; }
+.medicine-search :is(input, .button) { height: 44px; min-height: 44px; }
+.medicine-cards { display: none; }
+.medicine-code { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+.medicine-table table { min-width: 600px; }
+.medicine-table :is(th, td) { padding-inline: 10px; word-break: normal; overflow-wrap: normal; }
+.medicine-table td:first-child strong { overflow-wrap: anywhere; }
+.medicine-table .badge { font-size: .78rem; }
+.medicine-table .button { min-height: 40px; }
+
+@media (max-width: 767px) {
+  .medicines-page main { padding-top: 18px; }
+  .medicine-results { border: 0; background: transparent; box-shadow: none; }
+  .medicine-search { padding: 0 0 12px; }
+  .medicine-search label:first-child { max-width: none; }
+  .medicine-table { display: none; }
+  .medicine-cards { display: grid; gap: 10px; list-style: none; padding: 0; margin: 0; }
+  .medicine-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+  .medicine-card-top, .medicine-card-bottom { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .medicine-card-top > div { min-width: 0; }
+  .medicine-card h2 { margin: 0 0 2px; font-size: 15px; font-weight: 750; overflow-wrap: anywhere; }
+  .medicine-card .cell-meta { font-size: 12px; }
+  .medicine-card .badge { flex: none; font-size: 11px; padding: 3px 7px; }
+  .medicine-card-values {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding-block: 8px;
+    margin: 8px 0;
+    border-block: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .medicine-card-values dt { color: var(--muted); }
+  .medicine-card-values dd { margin: 1px 0 0; font-weight: 650; }
+  .medicine-card-values dd { overflow-x: auto; }
+  .medicine-card-bottom { align-items: center; }
+  .medicine-card-bottom .button { min-height: 40px; min-width: 44px; padding: 5px 10px; }
+  .medicine-results .pagination { border: 0; }
+}
+
+@media (min-width: 768px) {
+  .dashboard-layout { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: clamp(16px, 3vw, 32px); align-items: start; }
+  .dashboard-sidebar {
+    display: block;
+    position: sticky;
+    top: 59px;
+    max-height: calc(100dvh - 59px);
+    overflow-y: auto;
+    padding-block: 14px;
+  }
+  .dashboard-sidebar nav { display: grid; gap: 2px; }
+  .dashboard-sidebar a { display: flex; align-items: center; min-height: 40px; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; font-weight: 650; text-decoration: none; }
+  .dashboard-sidebar a:hover, .dashboard-sidebar a[aria-current] { background: var(--accent); color: var(--brand); }
+  .dashboard-main { padding: 22px 0 40px; }
+  .dashboard-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dashboard-bottom { display: none; }
+}
+@media (min-width: 1040px) {
+  .medicine-layout.has-editor { grid-template-columns: minmax(270px, 1fr) minmax(0, 2fr); }
+  .medicine-layout.has-editor .medicine-editor { grid-area: 1 / 1; }
+  .medicine-layout.has-editor .medicine-results { grid-area: 1 / 2; }
+}

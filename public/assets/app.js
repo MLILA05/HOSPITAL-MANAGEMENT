@@ -81,3 +81,40 @@ if (menuButton && typeof HTMLDialogElement.prototype.showModal === 'function') {
   syncNavigation();
   header.classList.add('menu-ready');
 }
+
+const staffMenu = document.querySelector('#staff-menu');
+if (staffMenu) {
+  const triggers = [...document.querySelectorAll('[aria-controls="staff-menu"]')];
+  const sidebar = document.querySelector('.dashboard-sidebar');
+  const drawerLinks = staffMenu.querySelector('[data-staff-drawer]');
+  const navigation = drawerLinks.querySelector('nav');
+  const desktop = window.matchMedia('(min-width: 768px)');
+  let opener;
+
+  function placeNavigation() {
+    if (sidebar && navigation) {
+      const destination = desktop.matches && !staffMenu.open ? sidebar : drawerLinks;
+      if (navigation.parentElement !== destination) destination.append(navigation);
+    }
+  }
+
+  for (const trigger of triggers) {
+    trigger.addEventListener('click', () => {
+      opener = trigger;
+      if (sidebar && navigation) drawerLinks.append(navigation);
+      staffMenu.showModal();
+      for (const button of triggers) button.setAttribute('aria-expanded', 'true');
+    });
+  }
+  staffMenu.addEventListener('click', event => {
+    if (event.target.closest('a[href]')) staffMenu.close();
+    if (event.target === staffMenu && event.clientX < staffMenu.getBoundingClientRect().left) staffMenu.close();
+  });
+  staffMenu.addEventListener('close', () => {
+    placeNavigation();
+    for (const button of triggers) button.setAttribute('aria-expanded', 'false');
+    (opener?.getClientRects().length ? opener : triggers[0]).focus();
+  });
+  desktop.addEventListener('change', placeNavigation);
+  placeNavigation();
+}

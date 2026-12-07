@@ -20,9 +20,30 @@ function navLink(path, label, active) {
   return '<a href="' + path + '"' + (active === path ? ' aria-current="page"' : '') + '>' + label + '</a>';
 }
 
-function layout({ title, active, user, csrf, content }) {
-  const nav = user ? `
-    ${user.mustChangePassword ? '' : `<nav id="main-navigation" aria-label="Main navigation">
+const iconPaths = {
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  home: 'm3 10 9-7 9 7v10h-6v-6H9v6H3z',
+  patients: 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M19 8v6m-3-3h6M13.5 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  staff: 'M3 21v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4v2m2-7a4 4 0 0 1 3 4v3M13.5 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM17 4a4 4 0 0 1 0 7',
+  calendar: 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+  care: 'M4 5v5a5 5 0 0 0 10 0V5M3 5h3m6 0h3m-6 10v1a4 4 0 0 0 8 0v-2m4-2a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+  lab: 'M9 3h6m-5 0v7l-5 8a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3M8 14h8',
+  payment: 'M3 6h18v12H3zM3 10h18M7 14h3',
+  departments: 'M4 21V7h16v14M2 21h20M9 7V3h6v4m-5 6h4m-2-2v4',
+  medicine: 'M9 20a5 5 0 0 1-5-8l7-7a5 5 0 0 1 7 7l-7 7a5 5 0 0 1-2 1Zm-1-12 7 7',
+  add: 'M12 5v14M5 12h14',
+  alert: 'M12 3 2 21h20L12 3Zm0 7v4m0 3v.5',
+};
+
+function uiIcon(name) {
+  return `<svg class="ui-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"></path></svg>`;
+}
+
+function layout({ title, active, user, csrf, content, staffLayout = '' }) {
+  const compact = staffLayout === 'dashboard' || staffLayout === 'medicines';
+  const dashboard = staffLayout === 'dashboard';
+  const navigation = user && !user.mustChangePassword ? `<nav id="main-navigation" aria-label="Main navigation">
       ${navLink('/dashboard', 'Dashboard', active)}
       ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
       ${can(user, 'visits.register') || can(user, 'consultations.record') ? navLink('/visits', 'Visits', active) : ''}
@@ -41,27 +62,35 @@ function layout({ title, active, user, csrf, content }) {
       ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
       ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
       ${can(user, 'audit.view') ? navLink('/audit', 'Audit log', active) : ''}
+      ${can(user, 'services.manage') ? navLink('/configuration', 'Hospital configuration', active) : ''}
       ${navLink('/account/password', 'Password', active)}
-    </nav>`}
-    <div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
+    </nav>` : '';
+  const account = user ? `<div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
       <form method="post" action="/logout">${csrfField(csrf)}<button class="button secondary">Sign out</button></form>
     </div>` : '';
   return `<!doctype html>
   <html lang="en-TZ"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escape(title)} | Hospital Management System</title><link rel="stylesheet" href="/assets/style.css">
     <script defer src="/assets/app.js"></script>
-  </head><body class="${user ? 'staff-page' : 'login-page'}">
+  </head><body class="${user ? 'staff-page' : 'login-page'}${compact ? ' compact-staff ' + staffLayout + '-page' : ''}">
     <header class="site-header"><div class="shell header-inner">
-      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true">+</span><span>Hospital Management System</span></a>
+      ${compact ? `<a class="brand" href="/dashboard"><img class="staff-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="76" height="40"><span>Hospital Management</span></a>
+      <button type="button" class="button secondary staff-menu-trigger" aria-label="Open menu" aria-controls="staff-menu" aria-expanded="false">${uiIcon('menu')}</button>
+      <dialog id="staff-menu" class="navigation-drawer staff-menu" aria-labelledby="staff-menu-title">
+        <div class="drawer-heading"><h2 id="staff-menu-title">Menu</h2><form method="dialog"><button class="button secondary">Close</button></form></div>
+        <div data-staff-drawer>${navigation}</div>${account}
+      </dialog>`
+      : `<a class="brand" href="/"><span class="brand-icon" aria-hidden="true">+</span><span>Hospital Management System</span></a>
       ${user && !user.mustChangePassword ? `<button type="button" class="button secondary mobile-menu" aria-label="Open menu"
         aria-controls="mobile-navigation" aria-expanded="false"><span class="menu-icon" aria-hidden="true"></span>Menu</button>
         <dialog id="mobile-navigation" class="navigation-drawer" aria-labelledby="navigation-title">
           <div class="drawer-heading"><h2 id="navigation-title">Menu</h2><button type="button" class="button secondary" data-menu-close>Close</button></div>
           <div data-drawer-links></div>
         </dialog>` : ''}
-      ${nav}
+      ${navigation}${account}`}
     </div></header>
-    <main class="shell ${user ? '' : 'login-main'}">${content}</main>
+    ${dashboard ? `<div class="shell dashboard-layout"><aside class="dashboard-sidebar" aria-label="Staff navigation"></aside><main class="dashboard-main">${content}</main></div>
+      ${dashboardBottomNav(user)}` : `<main class="shell ${user ? '' : 'login-main'}">${content}</main>`}
   </body></html>`;
 }
 
@@ -210,14 +239,78 @@ export function errorPage(context, title, description) {
   </section>` });
 }
 
+function dashboardBottomNav(user) {
+  const pharmacy = can(user, 'pharmacy.dispense') ? '/pharmacy'
+    : can(user, 'medicines.manage') || can(user, 'pharmacy.inventory') ? '/medicines' : '';
+  return `<nav class="dashboard-bottom" aria-label="Dashboard shortcuts">
+    <a href="/dashboard" aria-current="page">${uiIcon('home')}Home</a>
+    ${can(user, 'patients.directory') ? `<a href="/patients">${uiIcon('patients')}Patients</a>` : ''}
+    ${pharmacy ? `<a href="${pharmacy}">${uiIcon('medicine')}Pharmacy</a>` : ''}
+    <button type="button" class="staff-menu-trigger" aria-controls="staff-menu" aria-expanded="false">${uiIcon('menu')}More</button>
+  </nav>`;
+}
+
+const dashboardDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Dar_es_Salaam', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+});
+
+function dashboardCards(id, title, cards, figures) {
+  const visible = cards.filter(([key]) => figures.has(key));
+  return visible.length ? `<section id="${id}" class="dashboard-section" aria-labelledby="${id}-title">
+    <h2 id="${id}-title">${title}</h2>
+    <dl class="dashboard-grid">${visible.map(([key, label, icon]) => {
+      const value = figures.get(key);
+      const urgent = icon === 'clock' && value > 0;
+      return `<div class="dashboard-card${urgent ? ' dashboard-card-urgent' : ''}">
+        <dt>${escape(label)}${uiIcon(icon)}</dt><dd>${escape(value)}</dd>
+      </div>`;
+    }).join('')}</dl>
+  </section>` : '';
+}
+
 export function dashboardPage(context, metrics) {
   const { user } = context;
+  const figures = new Map(metrics);
+  const overview = [
+    ['Registered patients', 'Registered patients', 'patients'],
+    ['Active staff', 'Active staff', 'staff'],
+    ['Active departments', 'Departments', 'departments'],
+    ['Active medicines', 'Active medicines', 'medicine'],
+  ];
+  const activity = [
+    ['Appointments today', 'Appointments', 'calendar'],
+    ['Patients waiting', 'Waiting', 'clock'],
+    ['Active consultations', 'Consultations', 'care'],
+    ['Visits with laboratory work pending', 'Lab pending', 'lab'],
+    ['Pending requests', 'Pending requests', 'calendar'],
+    ['Approved today', 'Approved today', 'calendar'],
+    ['My appointments today', 'My appointments', 'calendar'],
+    ['My upcoming appointments', 'My upcoming', 'calendar'],
+    ['My waiting patients', 'Waiting', 'clock'],
+    ['My assigned open visits', 'Assigned visits', 'care'],
+    ['My assigned patients waiting', 'Waiting', 'clock'],
+    ['Visits with prescriptions awaiting dispensing', 'Dispensing queue', 'medicine'],
+  ];
+  const expired = figures.get('Expired batches with stock');
+  const payments = figures.get('Payments received today (EAT)');
+  const invoices = figures.get('Outstanding invoices');
+  const waiting = figures.get('Patients waiting') ?? figures.get('My waiting patients') ?? figures.get('My assigned patients waiting');
+  const attention = [
+    waiting > 0 ? `${waiting} ${waiting === 1 ? 'patient' : 'patients'} waiting` : '',
+    expired > 0 ? `${expired} expired ${expired === 1 ? 'batch' : 'batches'} with stock` : '',
+  ].filter(Boolean);
+  const waitingLink = can(user, 'visits.register') || can(user, 'consultations.record') ? '/visits?status=waiting'
+    : can(user, 'nursing.record') ? '/nursing' : '#today-activity';
+  const attentionLink = waiting > 0 ? waitingLink : '#dashboard-pharmacy';
+  const quick = [
+    ['patients.register', '/patients/new', 'Register patient', 'patients'],
+    ['appointments.manage', '/appointments/new', 'Appointment', 'calendar'],
+    ['medicines.manage', '/medicines#medicine-editor', 'Add medicine', 'medicine'],
+    ['staff.manage', '/staff', 'Manage staff', 'staff'],
+  ].filter(([permission]) => can(user, permission));
   const actions = [
-    ['staff.manage', '/staff', 'Manage staff'],
     ['departments.manage', '/departments', 'Manage departments'],
-    ['patients.register', '/patients/new', 'Register patient'],
     ['patients.directory', '/patients', 'Find a patient'],
-    ['appointments.manage', '/appointments/new', 'New appointment'],
     ['nursing.record', '/nursing', 'View assigned patients'],
     ['laboratory.process', '/laboratory', 'Open laboratory queue'],
     ['laboratory.catalog', '/lab-tests', 'Manage lab tests'],
@@ -234,15 +327,33 @@ export function dashboardPage(context, metrics) {
   if (can(user, 'reports.operations') || can(user, 'reports.finance')) {
     actions.push(['', '/reports', 'View reports']);
   }
-  return layout({ ...context, title: 'Dashboard', active: '/dashboard', content: `
-    ${titleBlock(roleLabel(user), 'Signed in as ' + escape(user.name) + '.')}
-    ${metrics.length ? `<dl class="metrics" aria-label="Dashboard totals">
-      ${metrics.map(([label, value]) => `<div class="panel metric"><dt>${escape(label)}</dt><dd>${value}</dd></div>`).join('')}
-    </dl>` : ''}
-    <section class="panel form-panel">
-      ${actions.length ? `<h2>Available actions</h2><div class="dashboard-actions">${actions.map(([, url, label]) =>
-        `<a class="button secondary" href="${url}">${label}</a>`).join('')}</div>` : ''}
-    </section>` });
+  return layout({ ...context, title: 'Dashboard', active: '/dashboard', staffLayout: 'dashboard', content: `
+    <div class="dashboard-heading"><h1>${escape(roleLabel(user))}</h1><p>${dashboardDate.format(new Date())}</p></div>
+    ${attention.length ? `<section class="dashboard-attention" aria-label="Needs attention">
+      ${uiIcon('alert')}<ul>${attention.map(item => `<li>${escape(item)}</li>`).join('')}</ul>
+      <a class="button secondary" href="${attentionLink}">View</a>
+    </section>` : ''}
+    ${dashboardCards('today-activity', "Today's activity", activity, figures)}
+    ${payments != null ? `<section class="dashboard-card dashboard-payments" aria-label="Payments">
+      <div><h2>Payments received today (EAT)</h2><strong>${escape(payments)}</strong>
+        <p>Outstanding invoices <b>${escape(invoices)}</b></p></div>
+      <span class="dashboard-payment-icon">${uiIcon('payment')}</span>
+    </section>` : ''}
+    ${dashboardCards('hospital-overview', 'Hospital overview', overview, figures)}
+    ${expired != null ? `<section id="dashboard-pharmacy" class="dashboard-section" aria-labelledby="dashboard-pharmacy-title">
+      <h2 id="dashboard-pharmacy-title">Pharmacy</h2>
+      <div class="dashboard-card dashboard-pharmacy-row">
+        <span>Expired batches with stock</span><span class="badge ${expired ? 'stock-warning' : 'approved'}">${expired ? escape(expired) : 'All clear'}</span>
+      </div>
+    </section>` : ''}
+    ${quick.length || actions.length ? `<section class="dashboard-section" aria-labelledby="dashboard-actions-title">
+      <h2 id="dashboard-actions-title">Quick actions</h2>
+      ${quick.length ? `<div class="dashboard-grid dashboard-quick">${quick.map(([, url, label, icon]) =>
+        `<a class="button secondary" href="${url}">${uiIcon(icon)}${label}</a>`).join('')}</div>` : ''}
+      ${actions.length ? `<details class="dashboard-more"><summary>More actions</summary>
+        <div class="dashboard-actions">${actions.map(([, url, label]) =>
+          `<a class="button secondary" href="${url}">${label}</a>`).join('')}</div></details>` : ''}
+    </section>` : ''}` });
 }
 
 function pageLinks(path, page, hasNext, query = '', filters = {}) {
@@ -843,25 +954,42 @@ export function medicinePage(context, { rows, stock, q, page, hasNext, editing, 
   const manage = can(context.user, 'medicines.manage');
   const inventory = can(context.user, 'pharmacy.inventory');
   const balances = new Map(stock.map(item => [item._id.toString(), item]));
-  const items = rows.map(item => {
+  const displayRows = rows.map(item => {
     const { available = 0, expired = 0 } = balances.get(item._id.toString()) || {};
-    return `<tr>
-      <td><strong>${escape(item.name)}</strong><span class="cell-meta">${escape(item.strength)} · ${escape(item.dosageForm)}</span></td>
-      <td>${escape(item.code)}</td><td>${item.currentPrice == null ? 'Scheduled' : formatPrice(item.currentPrice)}</td>
-      <td>${available} ${escape(item.stockUnit)}
-        ${item.active && available <= item.reorderLevel ? '<span class="cell-meta">Low stock</span>' : ''}
-        ${expired ? `<span class="cell-meta">${expired} expired</span>` : ''}</td>
-      <td>${accountStatus(item.active)}</td>
-      <td class="row-actions">${manage ? `<a class="button compact secondary" href="/medicines/${item._id}/edit" aria-label="Edit ${escape(item.name)}">Edit</a>` : ''}
-        ${inventory ? `<a class="button compact secondary" href="/medicines/${item._id}/stock" aria-label="Stock for ${escape(item.name)}">Stock</a>` : ''}</td>
-    </tr>`;
+    const name = escape(item.name);
+    const price = item.currentPrice == null ? '' : formatPrice(item.currentPrice);
+    return {
+      name, price, code: escape(item.code), stock: available + ' ' + escape(item.stockUnit),
+      detail: escape(item.strength) + ' · ' + escape(item.dosageForm), status: accountStatus(item.active),
+      low: item.active && available <= item.reorderLevel ? '<span class="badge stock-warning">Low stock</span>' : '',
+      expired: expired ? `<span class="cell-meta">${expired} expired</span>` : '',
+      actions: `${manage ? `<a class="button compact secondary" href="/medicines/${item._id}/edit" aria-label="Edit ${name}">Edit</a>` : ''}
+        ${inventory ? `<a class="button compact secondary" href="/medicines/${item._id}/stock" aria-label="Stock for ${name}">Stock</a>` : ''}`,
+    };
+  });
+  const items = displayRows.map(item => `<tr>
+    <td><strong>${item.name}</strong><span class="cell-meta">${item.detail}</span></td>
+    <td class="medicine-code">${item.code}</td><td>${item.price || 'Scheduled'}</td>
+    <td>${item.stock}${item.low ? `<div>${item.low}</div>` : ''}${item.expired}</td>
+    <td>${item.status}</td><td><div class="row-actions">${item.actions}</div></td>
+  </tr>`).join('');
+  const cards = displayRows.map(item => {
+    const [whole, decimals] = item.price.split('.');
+    const formattedPrice = item.price
+      ? 'TZS ' + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (decimals === '00' ? '' : '.' + decimals)
+      : 'Scheduled';
+    return `<li class="medicine-card">
+      <div class="medicine-card-top"><div><h2>${item.name}</h2><p class="cell-meta">${item.detail}</p></div>${item.status}</div>
+      <dl class="medicine-card-values">
+        <div><dt>Code</dt><dd class="medicine-code">${item.code}</dd></div>
+        <div><dt>Price</dt><dd>${formattedPrice}</dd></div>
+        <div><dt>Stock</dt><dd>${item.stock}</dd></div>
+      </dl>
+      <div class="medicine-card-bottom"><div>${item.low}${item.expired}</div><div class="row-actions">${item.actions}</div></div>
+    </li>`;
   }).join('');
   const price = values.price ?? (values.currentPrice == null ? '' : formatPrice(values.currentPrice));
-  return layout({ ...context, title: 'Medicines', active: '/medicines', content: `
-    ${titleBlock('Medicines', manage ? 'Maintain medicine details and selling prices.' : 'Review available stock and manage medicine batches.')}
-    ${flash(notice, error)}
-    <div class="${manage ? 'management-grid' : 'inventory-layout'}">
-      ${manage ? `<section class="panel form-panel">
+  const editor = manage ? `<section class="panel form-panel medicine-editor" id="medicine-editor">
         <h2>${editing ? 'Edit medicine' : 'Add medicine'}</h2>
         <form class="stack" method="post" action="/medicines${editing ? '/' + editing : ''}">
           ${csrfField(context.csrf)}
@@ -884,18 +1012,26 @@ export function medicinePage(context, { rows, stock, q, page, hasNext, editing, 
         </form>
         ${values.priceHistory?.length ? `<h2>Price history</h2><ul>${[...values.priceHistory].reverse().map(entry =>
           `<li>TZS ${formatPrice(entry.priceMinor)} from ${escape(entry.effectiveOn)} · ${escape(entry.actorName)}</li>`).join('')}</ul>` : ''}
-      </section>` : ''}
-      <section class="panel list-panel">
-        <form class="search-form list-search" method="get" action="/medicines">
+      </section>` : '';
+  return layout({ ...context, title: 'Medicines', active: '/medicines', staffLayout: 'medicines', content: `
+    ${titleBlock('Medicines', manage ? 'Maintain medicine details and selling prices.' : 'Review available stock and manage medicine batches.',
+      manage && !editing ? '<a class="button primary" href="#medicine-editor">Add medicine</a>' : '')}
+    ${flash(notice, error)}
+    <div class="medicine-layout${manage ? ' has-editor' : ''}">
+      ${editing || error ? editor : ''}
+      <section class="panel list-panel medicine-results" aria-label="Medicine list">
+        <form class="search-form list-search medicine-search" method="get" action="/medicines">
           <label>Find a medicine<input type="search" name="q" value="${escape(q)}" maxlength="120" placeholder="Medicine name or code"></label>
           <button class="button secondary">Search</button>
         </form>
-        ${items ? `<div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Medicines"><table>
+        ${items ? `<div class="table-scroll manage-table medicine-table" tabindex="0" role="region" aria-label="Medicines"><table>
           <thead><tr><th scope="col">Medicine</th><th scope="col">Code</th><th scope="col">Price (TZS)</th><th scope="col">Stock</th>
-            <th scope="col">Status</th><th scope="col">Action</th></tr></thead><tbody>${items}</tbody></table></div>` :
+            <th scope="col">Status</th><th scope="col">Action</th></tr></thead><tbody>${items}</tbody></table></div>
+          <ul class="medicine-cards" aria-label="Medicines">${cards}</ul>` :
           '<p class="empty">No medicines found.</p>'}
         ${pageLinks('/medicines', page, hasNext, q)}
       </section>
+      ${!editing && !error ? editor : ''}
     </div>` });
 }
 

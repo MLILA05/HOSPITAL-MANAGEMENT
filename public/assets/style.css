@@ -292,13 +292,16 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
 .compact-staff .header-inner > .staff-menu-trigger { width: 42px; padding: 0; flex: none; }
 .staff-menu .account { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); justify-content: space-between; }
 .staff-menu .account > div { display: block; min-width: 0; }
-.compact-staff :is(.badge, .button) { white-space: nowrap; overflow-wrap: normal; }
+.compact-staff .site-header .button, .dashboard-page :is(.badge, .button) { white-space: nowrap; overflow-wrap: normal; }
 
-.dashboard-page :is(.header-inner, .dashboard-layout) {
+.compact-staff :is(.header-inner, .dashboard-layout) {
   width: auto;
   margin-inline: clamp(12px, 1.35vw, 24px);
 }
-.dashboard-page .header-inner > .brand { font-size: .8125rem; }
+.compact-staff .header-inner > .brand { font-size: .8125rem; }
+.staff-main { min-width: 0; padding-block: 22px 40px; }
+.staff-main .page-heading h1 { font-size: clamp(1.5rem, 2.35vw, 2rem); }
+.staff-main .page-heading p { font-size: .9rem; }
 .dashboard-main { min-width: 0; padding-block: 16px calc(84px + env(safe-area-inset-bottom)); }
 .dashboard-heading, .dashboard-section, .dashboard-payments, .dashboard-attention { margin-bottom: 16px; }
 .dashboard-heading h1 { font-size: 1rem; font-weight: 600; letter-spacing: 0; line-height: 1.35; }
@@ -478,6 +481,14 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
   .medicine-layout.has-editor { grid-template-columns: minmax(270px, 1fr) minmax(0, 2fr); }
   .medicine-layout.has-editor .medicine-editor { grid-area: 1 / 1; }
   .medicine-layout.has-editor .medicine-results { grid-area: 1 / 2; }
+}
+@media (max-width: 960px) {
+  .staff-main .management-grid, .staff-main .reports-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .compact-staff .site-header, .dashboard-sidebar, .dashboard-bottom { display: none; }
+  .compact-staff .dashboard-layout { display: block; margin: 0; }
+  .compact-staff :is(.staff-main, .dashboard-main) { padding: 0; }
 }
 
 .salvare-sign-in { background: #f0f6f7; }

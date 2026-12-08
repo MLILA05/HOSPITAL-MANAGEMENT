@@ -43,7 +43,7 @@ function uiIcon(name) {
   return `<svg class="ui-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"></path></svg>`;
 }
 
-function staffNavigation(user, active, grouped) {
+function staffNavigation(user, active) {
   if (!user || user.mustChangePassword) return '';
   const links = [
     ['Workspace', '/dashboard', 'Dashboard', 'home', true],
@@ -67,53 +67,47 @@ function staffNavigation(user, active, grouped) {
     ['Administration', '/configuration', 'Hospital configuration', 'settings', can(user, 'services.manage')],
     ['Account', '/account/password', 'Password', 'lock', true],
   ].filter(([, , , , allowed]) => allowed);
-  const render = ([, path, label, icon]) => navLink(path, grouped ? uiIcon(icon) + '<span>' + label + '</span>' : label, active);
+  const render = ([, path, label, icon]) => navLink(path, uiIcon(icon) + '<span>' + label + '</span>', active);
   const groups = ['Workspace', 'Patient care', 'Catalogue and billing', 'Administration', 'Account'];
-  const content = grouped ? groups.map(group => {
+  const content = groups.map(group => {
     const items = links.filter(([category]) => category === group);
     return items.length ? `<div class="staff-nav-group">
       ${group === 'Workspace' ? '' : `<p class="staff-nav-label">${group}</p>`}
       ${items.map(render).join('')}
     </div>` : '';
-  }).join('') : links.map(render).join('');
-  return `<nav id="main-navigation" aria-label="Main navigation"${grouped ? ' class="grouped-staff-nav"' : ''}>${content}</nav>`;
+  }).join('');
+  return `<nav id="main-navigation" aria-label="Main navigation" class="grouped-staff-nav">${content}</nav>`;
 }
 
 function layout({ title, active, user, csrf, content, staffLayout = '' }) {
-  const compact = staffLayout === 'dashboard' || staffLayout === 'medicines';
   const dashboard = staffLayout === 'dashboard';
   const signIn = staffLayout === 'sign-in';
-  const navigation = staffNavigation(user, active, dashboard);
+  const navigation = staffNavigation(user, active);
   const brand = `<a class="brand" href="${user ? '/dashboard' : '/'}"><img class="staff-logo"
     src="/assets/salvare-hospital.png" alt="" width="76" height="40"><span>Salvare Hospital</span></a>`;
-  const account = user ? `<div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
+  const role = roleLabel(user);
+  const account = user ? `<div class="account"><div><strong>${escape(user.name)}</strong>${user.name === role ? '' : `<span>${escape(role)}</span>`}</div>
       <form method="post" action="/logout">${csrfField(csrf)}<button class="button secondary">Sign out</button></form>
     </div>` : '';
   return `<!doctype html>
   <html lang="en-TZ"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escape(title)} | Salvare Hospital</title><link rel="stylesheet" href="/assets/style.css">
     <script defer src="/assets/app.js"></script>
-  </head><body class="${user ? 'staff-page' : 'login-page'}${compact ? ' compact-staff ' + staffLayout + '-page' : ''}${signIn ? ' salvare-sign-in' : ''}">
+  </head><body class="${user ? 'staff-page compact-staff' : 'login-page'}${user && staffLayout ? ' ' + staffLayout + '-page' : ''}${signIn ? ' salvare-sign-in' : ''}">
     <header class="site-header"><div class="shell header-inner">
       ${signIn ? `<a class="brand" href="/"><img class="sign-in-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="887" height="443"></a>
       <a class="sign-in-website" href="/"><span aria-hidden="true">←</span> Hospital website</a>`
-      : compact ? `${brand}
+      : user ? `${brand}
       <button type="button" class="button secondary staff-menu-trigger" aria-label="Open menu" aria-controls="staff-menu" aria-expanded="false">${uiIcon('menu')}</button>
       <dialog id="staff-menu" class="navigation-drawer staff-menu" aria-labelledby="staff-menu-title">
         <div class="drawer-heading"><h2 id="staff-menu-title">Menu</h2><form method="dialog"><button class="button secondary">Close</button></form></div>
         <div data-staff-drawer>${navigation}</div>${account}
       </dialog>`
-      : `${brand}
-      ${user && !user.mustChangePassword ? `<button type="button" class="button secondary mobile-menu" aria-label="Open menu"
-        aria-controls="mobile-navigation" aria-expanded="false"><span class="menu-icon" aria-hidden="true"></span>Menu</button>
-        <dialog id="mobile-navigation" class="navigation-drawer" aria-labelledby="navigation-title">
-          <div class="drawer-heading"><h2 id="navigation-title">Menu</h2><button type="button" class="button secondary" data-menu-close>Close</button></div>
-          <div data-drawer-links></div>
-        </dialog>` : ''}
-      ${navigation}${account}`}
+      : brand}
     </div></header>
-    ${dashboard ? `<div class="shell dashboard-layout"><aside class="dashboard-sidebar" aria-label="Staff navigation"></aside><main class="dashboard-main">${content}</main></div>
-      ${dashboardBottomNav(user)}` : `<main class="shell ${user ? '' : 'login-main'}">${content}</main>`}
+    ${navigation ? `<div class="shell dashboard-layout"><aside class="dashboard-sidebar" aria-label="Staff navigation"></aside>
+      <main class="${dashboard ? 'dashboard-main' : 'staff-main'}">${content}</main></div>
+      ${dashboard ? dashboardBottomNav(user) : ''}` : `<main class="shell ${user ? 'staff-main' : 'login-main'}">${content}</main>`}
   </body></html>`;
 }
 

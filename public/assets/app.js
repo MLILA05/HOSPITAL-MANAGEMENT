@@ -66,44 +66,6 @@ for (const form of document.querySelectorAll('[data-prescription-price]')) {
   });
 }
 
-const menuButton = document.querySelector('.mobile-menu');
-if (menuButton && typeof HTMLDialogElement.prototype.showModal === 'function') {
-  const drawer = document.querySelector('.navigation-drawer');
-  const closeButton = drawer.querySelector('[data-menu-close]');
-  const navigation = document.querySelector('#main-navigation');
-  const header = menuButton.parentElement;
-  const mobile = window.matchMedia('(max-width: 1023px)');
-
-  function syncNavigation() {
-    if (mobile.matches) drawer.querySelector('[data-drawer-links]').append(navigation);
-    else {
-      if (drawer.open) drawer.close();
-      header.append(navigation);
-    }
-  }
-
-  menuButton.addEventListener('click', () => {
-    drawer.showModal();
-    menuButton.setAttribute('aria-expanded', 'true');
-    closeButton.focus();
-  });
-  closeButton.addEventListener('click', () => drawer.close());
-  drawer.addEventListener('click', event => {
-    if (event.target.closest('a[href]')) drawer.close();
-    else if (event.target === drawer) {
-      const rect = drawer.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX > rect.right) drawer.close();
-    }
-  });
-  drawer.addEventListener('close', () => {
-    menuButton.setAttribute('aria-expanded', 'false');
-    if (mobile.matches) menuButton.focus();
-  });
-  mobile.addEventListener('change', syncNavigation);
-  syncNavigation();
-  header.classList.add('menu-ready');
-}
-
 const staffMenu = document.querySelector('#staff-menu');
 if (staffMenu) {
   const triggers = [...document.querySelectorAll('[aria-controls="staff-menu"]')];

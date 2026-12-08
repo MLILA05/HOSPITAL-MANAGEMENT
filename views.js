@@ -84,24 +84,26 @@ function layout({ title, active, user, csrf, content, staffLayout = '' }) {
   const dashboard = staffLayout === 'dashboard';
   const signIn = staffLayout === 'sign-in';
   const navigation = staffNavigation(user, active, dashboard);
+  const brand = `<a class="brand" href="${user ? '/dashboard' : '/'}"><img class="staff-logo"
+    src="/assets/salvare-hospital.png" alt="" width="76" height="40"><span>Salvare Hospital</span></a>`;
   const account = user ? `<div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
       <form method="post" action="/logout">${csrfField(csrf)}<button class="button secondary">Sign out</button></form>
     </div>` : '';
   return `<!doctype html>
   <html lang="en-TZ"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${escape(title)} | ${signIn ? 'Salvare Hospital' : 'Hospital Management System'}</title><link rel="stylesheet" href="/assets/style.css">
+    <title>${escape(title)} | Salvare Hospital</title><link rel="stylesheet" href="/assets/style.css">
     <script defer src="/assets/app.js"></script>
   </head><body class="${user ? 'staff-page' : 'login-page'}${compact ? ' compact-staff ' + staffLayout + '-page' : ''}${signIn ? ' salvare-sign-in' : ''}">
     <header class="site-header"><div class="shell header-inner">
       ${signIn ? `<a class="brand" href="/"><img class="sign-in-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="887" height="443"></a>
       <a class="sign-in-website" href="/"><span aria-hidden="true">←</span> Hospital website</a>`
-      : compact ? `<a class="brand" href="/dashboard"><img class="staff-logo" src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="76" height="40"><span>Hospital Management</span></a>
+      : compact ? `${brand}
       <button type="button" class="button secondary staff-menu-trigger" aria-label="Open menu" aria-controls="staff-menu" aria-expanded="false">${uiIcon('menu')}</button>
       <dialog id="staff-menu" class="navigation-drawer staff-menu" aria-labelledby="staff-menu-title">
         <div class="drawer-heading"><h2 id="staff-menu-title">Menu</h2><form method="dialog"><button class="button secondary">Close</button></form></div>
         <div data-staff-drawer>${navigation}</div>${account}
       </dialog>`
-      : `<a class="brand" href="/"><span class="brand-icon" aria-hidden="true">+</span><span>Hospital Management System</span></a>
+      : `${brand}
       ${user && !user.mustChangePassword ? `<button type="button" class="button secondary mobile-menu" aria-label="Open menu"
         aria-controls="mobile-navigation" aria-expanded="false"><span class="menu-icon" aria-hidden="true"></span>Menu</button>
         <dialog id="mobile-navigation" class="navigation-drawer" aria-labelledby="navigation-title">

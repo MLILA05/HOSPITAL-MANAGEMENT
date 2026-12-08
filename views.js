@@ -22,6 +22,9 @@ function navLink(path, label, active) {
 
 const iconPaths = {
   menu: 'M3 6h18M3 12h18M3 18h18',
+  report: 'M4 3h16v18H4zM8 17v-4m4 4V8m4 9v-6',
+  settings: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4m-4 4v2',
   home: 'm3 10 9-7 9 7v10h-6v-6H9v6H3z',
   patients: 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M19 8v6m-3-3h6M13.5 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
   staff: 'M3 21v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4v2m2-7a4 4 0 0 1 3 4v3M13.5 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM17 4a4 4 0 0 1 0 7',
@@ -40,32 +43,47 @@ function uiIcon(name) {
   return `<svg class="ui-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"></path></svg>`;
 }
 
+function staffNavigation(user, active, grouped) {
+  if (!user || user.mustChangePassword) return '';
+  const links = [
+    ['Workspace', '/dashboard', 'Dashboard', 'home', true],
+    ['Patient care', '/appointments', 'Appointments', 'calendar', can(user, 'appointments.manage') || can(user, 'appointments.assigned')],
+    ['Patient care', '/visits', 'Visits', 'care', can(user, 'visits.register') || can(user, 'consultations.record')],
+    ['Patient care', '/nursing', 'Nursing', 'care', can(user, 'nursing.record')],
+    ['Patient care', '/laboratory', 'Laboratory', 'lab', can(user, 'laboratory.process')],
+    ['Catalogue and billing', '/lab-tests', 'Lab tests', 'lab', can(user, 'laboratory.catalog')],
+    ['Patient care', '/pharmacy', 'Pharmacy', 'medicine', can(user, 'pharmacy.dispense')],
+    ['Catalogue and billing', '/medicines', 'Medicines', 'medicine', can(user, 'medicines.manage') || can(user, 'pharmacy.inventory')],
+    ['Catalogue and billing', '/billing', 'Billing', 'payment', can(user, 'billing.manage')],
+    ['Catalogue and billing', '/services', 'Service prices', 'payment', can(user, 'services.manage')],
+    ['Catalogue and billing', '/consultation-fees', 'Consultation fees', 'payment', can(user, 'services.manage')],
+    ['Catalogue and billing', '/billing-rules', 'Billing rules', 'payment', can(user, 'services.manage')],
+    ['Catalogue and billing', '/price-management', 'Price management', 'clock', can(user, 'services.manage')],
+    ['Administration', '/reports', 'Reports', 'report', can(user, 'reports.operations') || can(user, 'reports.finance')],
+    ['Patient care', '/patients', 'Patients', 'patients', can(user, 'patients.directory')],
+    ['Administration', '/staff', 'Staff', 'staff', can(user, 'staff.manage')],
+    ['Administration', '/departments', 'Departments', 'departments', can(user, 'departments.manage')],
+    ['Administration', '/audit', 'Audit log', 'report', can(user, 'audit.view')],
+    ['Administration', '/configuration', 'Hospital configuration', 'settings', can(user, 'services.manage')],
+    ['Account', '/account/password', 'Password', 'lock', true],
+  ].filter(([, , , , allowed]) => allowed);
+  const render = ([, path, label, icon]) => navLink(path, grouped ? uiIcon(icon) + '<span>' + label + '</span>' : label, active);
+  const groups = ['Workspace', 'Patient care', 'Catalogue and billing', 'Administration', 'Account'];
+  const content = grouped ? groups.map(group => {
+    const items = links.filter(([category]) => category === group);
+    return items.length ? `<div class="staff-nav-group">
+      ${group === 'Workspace' ? '' : `<p class="staff-nav-label">${group}</p>`}
+      ${items.map(render).join('')}
+    </div>` : '';
+  }).join('') : links.map(render).join('');
+  return `<nav id="main-navigation" aria-label="Main navigation"${grouped ? ' class="grouped-staff-nav"' : ''}>${content}</nav>`;
+}
+
 function layout({ title, active, user, csrf, content, staffLayout = '' }) {
   const compact = staffLayout === 'dashboard' || staffLayout === 'medicines';
   const dashboard = staffLayout === 'dashboard';
   const signIn = staffLayout === 'sign-in';
-  const navigation = user && !user.mustChangePassword ? `<nav id="main-navigation" aria-label="Main navigation">
-      ${navLink('/dashboard', 'Dashboard', active)}
-      ${can(user, 'appointments.manage') || can(user, 'appointments.assigned') ? navLink('/appointments', 'Appointments', active) : ''}
-      ${can(user, 'visits.register') || can(user, 'consultations.record') ? navLink('/visits', 'Visits', active) : ''}
-      ${can(user, 'nursing.record') ? navLink('/nursing', 'Nursing', active) : ''}
-      ${can(user, 'laboratory.process') ? navLink('/laboratory', 'Laboratory', active) : ''}
-      ${can(user, 'laboratory.catalog') ? navLink('/lab-tests', 'Lab tests', active) : ''}
-      ${can(user, 'pharmacy.dispense') ? navLink('/pharmacy', 'Pharmacy', active) : ''}
-      ${can(user, 'medicines.manage') || can(user, 'pharmacy.inventory') ? navLink('/medicines', 'Medicines', active) : ''}
-      ${can(user, 'billing.manage') ? navLink('/billing', 'Billing', active) : ''}
-      ${can(user, 'services.manage') ? navLink('/services', 'Service prices', active) : ''}
-      ${can(user, 'services.manage') ? navLink('/consultation-fees', 'Consultation fees', active) : ''}
-      ${can(user, 'services.manage') ? navLink('/billing-rules', 'Billing rules', active) : ''}
-      ${can(user, 'services.manage') ? navLink('/price-management', 'Price management', active) : ''}
-      ${can(user, 'reports.operations') || can(user, 'reports.finance') ? navLink('/reports', 'Reports', active) : ''}
-      ${can(user, 'patients.directory') ? navLink('/patients', 'Patients', active) : ''}
-      ${can(user, 'staff.manage') ? navLink('/staff', 'Staff', active) : ''}
-      ${can(user, 'departments.manage') ? navLink('/departments', 'Departments', active) : ''}
-      ${can(user, 'audit.view') ? navLink('/audit', 'Audit log', active) : ''}
-      ${can(user, 'services.manage') ? navLink('/configuration', 'Hospital configuration', active) : ''}
-      ${navLink('/account/password', 'Password', active)}
-    </nav>` : '';
+  const navigation = staffNavigation(user, active, dashboard);
   const account = user ? `<div class="account"><div><strong>${escape(user.name)}</strong><span>${escape(roleLabel(user))}</span></div>
       <form method="post" action="/logout">${csrfField(csrf)}<button class="button secondary">Sign out</button></form>
     </div>` : '';

@@ -222,14 +222,14 @@ export function appointmentList(context, { items, query, status, page, hasNext, 
   const pageUrl = target => '/appointments?' + new URLSearchParams({ q: query, status, page: target });
   const labels = { pending: 'Pending', approved: 'Approved', cancelled: 'Cancelled' };
   const editable = can(context.user, 'appointments.manage');
-  const rows = items.map(item => `<tr>
-    <td><strong>${item.patientId && (editable || item.status === 'approved')
+  const rows = items.map(item => `<tr role="row">
+    <td role="cell" data-label="Patient"><strong>${item.patientId && (editable || item.status === 'approved')
       ? `<a href="/patients/${item.patientId}">${escape(item.patientName)}</a>` : escape(item.patientName)}</strong></td>
-    <td>${escape(item.doctorName)}</td>
-    <td><strong>${dateFormat.format(new Date(item.date + 'T00:00:00Z'))}</strong><span class="cell-meta">${escape(item.time)} EAT</span></td>
-    <td class="reason">${escape(item.reason)}</td>
-    <td>${item.visit ? visitBadge(item.visit.status) : `<span class="badge ${item.status}">${labels[item.status]}</span>`}</td>
-    ${editable ? '<td>' + appointmentActions(item, context, today) + '</td>' : ''}
+    <td role="cell" data-label="Doctor">${escape(item.doctorName)}</td>
+    <td role="cell" data-label="Date and time"><strong>${dateFormat.format(new Date(item.date + 'T00:00:00Z'))}</strong><span class="cell-meta">${escape(item.time)} EAT</span></td>
+    <td role="cell" data-label="Reason" class="reason">${escape(item.reason)}</td>
+    <td role="cell" data-label="Status">${item.visit ? visitBadge(item.visit.status) : `<span class="badge ${item.status}">${labels[item.status]}</span>`}</td>
+    ${editable ? '<td role="cell" data-label="Actions">' + appointmentActions(item, context, today) + '</td>' : ''}
   </tr>`).join('');
   return layout({ ...context, title: 'Appointments', active: '/appointments', content: `
     ${titleBlock('Appointments', editable ? 'Review and manage patient appointment requests.' : 'View your scheduled appointments and requests.',
@@ -241,9 +241,9 @@ export function appointmentList(context, { items, query, status, page, hasNext, 
         <label>Status<select name="status"><option value="">All statuses</option>${Object.entries(labels).map(([value, label]) => '<option value="' + value + '"' + (status === value ? ' selected' : '') + '>' + label + '</option>').join('')}</select></label>
         <button class="button secondary">Search</button>
       </form>
-      ${items.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Appointment results"><table>
-        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Date and time</th><th scope="col">Reason</th><th scope="col">Status</th>${editable ? '<th scope="col">Actions</th>' : ''}</tr></thead>
-        <tbody>${rows}</tbody></table></div>` : '<div class="empty"><strong>No appointments found</strong><p>' + (query || status ? 'Try a different search or status.' : 'Appointments will appear here when requests are submitted.') + '</p></div>'}
+      ${items.length ? `<div class="table-scroll queue-table" tabindex="0" role="region" aria-label="Appointment results"><table role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Date and time</th><th scope="col">Reason</th><th scope="col">Status</th>${editable ? '<th scope="col">Actions</th>' : ''}</tr></thead>
+        <tbody role="rowgroup">${rows}</tbody></table></div>` : '<div class="empty"><strong>No appointments found</strong><p>' + (query || status ? 'Try a different search or status.' : 'Appointments will appear here when requests are submitted.') + '</p></div>'}
       ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Appointment pages">
         ${page > 1 ? '<a class="button secondary" href="' + escape(pageUrl(page - 1)) + '">Previous</a>' : ''}
         <span>Page ${page}</span>
@@ -590,16 +590,16 @@ const visitDateTime = new Intl.DateTimeFormat('en-GB', {
 });
 
 export function visitListPage(context, { rows, clinical, reception, status, query, page, hasNext, notice, error }) {
-  const items = rows.map(record => `<tr>
-    <td><strong><a href="/patients/${record.patientId}">${escape(record.patientName)}</a></strong>
+  const items = rows.map(record => `<tr role="row">
+    <td role="cell" data-label="Patient"><strong><a href="/patients/${record.patientId}">${escape(record.patientName)}</a></strong>
       <span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
-    <td>${escape(record.doctorName)}</td>
-    ${reception ? `<td>${escape(record.visit.nurse?.name || 'Unassigned')}
+    <td role="cell" data-label="Doctor">${escape(record.doctorName)}</td>
+    ${reception ? `<td role="cell" data-label="Nurse">${escape(record.visit.nurse?.name || 'Unassigned')}
       ${record.visit.status !== 'closed' ? `<a class="cell-meta" href="/visits/${record._id}/nurse">${record.visit.nurse ? 'Change nurse' : 'Assign nurse'}</a>` : ''}</td>` : ''}
-    <td>${record.kind === 'walk_in' ? 'Walk-in' : 'Appointment'}</td>
-    <td>${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
-    <td>${visitBadge(record.visit.status)}</td>
-    ${clinical ? `<td>${record.doctorId.equals(context.user._id)
+    <td role="cell" data-label="Type">${record.kind === 'walk_in' ? 'Walk-in' : 'Appointment'}</td>
+    <td role="cell" data-label="Checked in">${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
+    <td role="cell" data-label="Status">${visitBadge(record.visit.status)}</td>
+    ${clinical ? `<td role="cell" data-label="Consultation">${record.doctorId.equals(context.user._id)
       ? `<a class="button compact secondary" href="/visits/${record._id}/consultation">${record.visit.status === 'closed' ? 'Read notes' : 'Open consultation'}</a>` : ''}</td>` : ''}
   </tr>`).join('');
   const pageUrl = value => escape('/visits?' + new URLSearchParams({ q: query, status, page: value }));
@@ -615,10 +615,10 @@ export function visitListPage(context, { rows, clinical, reception, status, quer
         </select></label>
         <button class="button secondary">Search</button>
       </form>
-      ${items ? `<div class="table-scroll" role="region" aria-label="Visit list" tabindex="0"><table>
-        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th>${reception ? '<th scope="col">Nurse</th>' : ''}<th scope="col">Type</th>
+      ${items ? `<div class="table-scroll queue-table" role="region" aria-label="Visit list" tabindex="0"><table role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Doctor</th>${reception ? '<th scope="col">Nurse</th>' : ''}<th scope="col">Type</th>
           <th scope="col">Checked in</th><th scope="col">Status</th>${clinical ? '<th scope="col">Consultation</th>' : ''}</tr></thead>
-        <tbody>${items}</tbody></table></div>` : '<p class="empty">No visits found.</p>'}
+        <tbody role="rowgroup">${items}</tbody></table></div>` : '<p class="empty">No visits found.</p>'}
       ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Visit pages">
         ${page > 1 ? `<a class="button secondary" href="${pageUrl(page - 1)}">Previous</a>` : ''}
         <span>Page ${page}</span>
@@ -749,14 +749,14 @@ export function nursingQueuePage(context, { rows, query, status, page, hasNext }
         </select></label>
         <button class="button secondary">Search</button>
       </form>
-      ${rows.length ? `<div class="table-scroll manage-table" role="region" aria-label="Assigned visits" tabindex="0"><table>
-        <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Checked in</th><th scope="col">Status</th>
+      ${rows.length ? `<div class="table-scroll queue-table" role="region" aria-label="Assigned visits" tabindex="0"><table role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Checked in</th><th scope="col">Status</th>
           <th scope="col">Assessment</th></tr></thead>
-        <tbody>${rows.map(record => `<tr>
-          <td><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
-          <td>${escape(record.doctorName)}</td><td>${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
-          <td>${visitBadge(record.visit.status)}</td>
-          <td><a class="button compact secondary" href="/nursing/${record._id}">${record.visit.status === 'closed' ? 'View record' : 'Open assessment'}</a></td>
+        <tbody role="rowgroup">${rows.map(record => `<tr role="row">
+          <td role="cell" data-label="Patient"><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+          <td role="cell" data-label="Doctor">${escape(record.doctorName)}</td><td role="cell" data-label="Checked in">${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
+          <td role="cell" data-label="Status">${visitBadge(record.visit.status)}</td>
+          <td role="cell" data-label="Assessment"><a class="button compact secondary" href="/nursing/${record._id}">${record.visit.status === 'closed' ? 'View record' : 'Open assessment'}</a></td>
         </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No assigned visits found.</p>'}
       ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Nursing pages">
         ${page > 1 ? `<a class="button secondary" href="${pageUrl(page - 1)}">Previous</a>` : ''}
@@ -882,12 +882,12 @@ export function labCataloguePage(context, { rows, q, active, today, page, hasNex
 
 export function labQueuePage(context, { rows, status, q, page, hasNext }) {
   const queueUrl = number => escape('/laboratory?' + new URLSearchParams({ q, status, page: number }));
-  const items = rows.map(record => `<tr>
-    <td><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
-    <td>${escape(record.orders.testName)}</td>
-    <td>${visitDateTime.format(new Date(record.orders.orderedAt))} EAT</td>
-    <td>${labBadge(record.orders.status)}</td>
-    <td><a class="button compact secondary" href="/laboratory/${record._id}/${record.orders._id}">Open order</a></td>
+  const items = rows.map(record => `<tr role="row">
+    <td role="cell" data-label="Patient"><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+    <td role="cell" data-label="Test">${escape(record.orders.testName)}</td>
+    <td role="cell" data-label="Ordered">${visitDateTime.format(new Date(record.orders.orderedAt))} EAT</td>
+    <td role="cell" data-label="Status">${labBadge(record.orders.status)}</td>
+    <td role="cell" data-label="Action"><a class="button compact secondary" href="/laboratory/${record._id}/${record.orders._id}">Open order</a></td>
   </tr>`).join('');
   return layout({ ...context, title: 'Laboratory', active: '/laboratory', content: `
     ${titleBlock('Laboratory', 'Review test orders, specimen records and results.')}
@@ -899,9 +899,9 @@ export function labQueuePage(context, { rows, status, q, page, hasNext }) {
         </select></label>
         <button class="button secondary">Search</button>
       </form>
-      ${items ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Laboratory queue"><table>
-        <thead><tr><th scope="col">Patient</th><th scope="col">Test</th><th scope="col">Ordered</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
-        <tbody>${items}</tbody></table></div>` : '<p class="empty">No laboratory orders found.</p>'}
+      ${items ? `<div class="table-scroll queue-table" tabindex="0" role="region" aria-label="Laboratory queue"><table role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Test</th><th scope="col">Ordered</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+        <tbody role="rowgroup">${items}</tbody></table></div>` : '<p class="empty">No laboratory orders found.</p>'}
       ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Laboratory pages">
         ${page > 1 ? `<a class="button secondary" href="${queueUrl(page - 1)}">Previous</a>` : ''}
         <span>Page ${page}</span>
@@ -1158,14 +1158,14 @@ export function pharmacyQueuePage(context, { rows, q, page, status, hasNext }) {
         </select></label>
         <button class="button secondary">Search</button>
       </form>
-      ${rows.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Dispensing queue"><table>
-        <thead><tr><th scope="col">Patient</th><th scope="col">Medicine</th><th scope="col">Doctor</th><th scope="col">Status</th>
+      ${rows.length ? `<div class="table-scroll queue-table" tabindex="0" role="region" aria-label="Dispensing queue"><table role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Medicine</th><th scope="col">Doctor</th><th scope="col">Status</th>
           <th scope="col">Action</th></tr></thead>
-        <tbody>${rows.map(row => `<tr>
-          <td><strong>${escape(row.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(row.patientId)}</span></td>
-          <td>${escape(row.prescriptions.medicineName)} · ${escape(row.prescriptions.strength)}</td><td>${escape(row.doctorName)}</td>
-          <td>${prescriptionBadge(row.prescriptions)}</td>
-          <td><a class="button compact secondary" href="/pharmacy/${row._id}/${row.prescriptions._id}">Open prescription</a></td>
+        <tbody role="rowgroup">${rows.map(row => `<tr role="row">
+          <td role="cell" data-label="Patient"><strong>${escape(row.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(row.patientId)}</span></td>
+          <td role="cell" data-label="Medicine">${escape(row.prescriptions.medicineName)} · ${escape(row.prescriptions.strength)}</td><td role="cell" data-label="Doctor">${escape(row.doctorName)}</td>
+          <td role="cell" data-label="Status">${prescriptionBadge(row.prescriptions)}</td>
+          <td role="cell" data-label="Action"><a class="button compact secondary" href="/pharmacy/${row._id}/${row.prescriptions._id}">Open prescription</a></td>
         </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No prescriptions found.</p>'}
       ${page > 1 || hasNext ? `<nav class="pagination" aria-label="Pharmacy pages">
         ${page > 1 ? `<a class="button secondary" href="${link(page - 1)}">Previous</a>` : ''}

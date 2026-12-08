@@ -204,6 +204,8 @@ html:has(.navigation-drawer[open]) { overflow: hidden; }
 .table-scroll { max-width: 100%; overscroll-behavior-inline: contain; }
 td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
 .report-table .numeric { white-space: normal; }
+.table-scroll :is(th, .badge, .button) { overflow-wrap: normal; word-break: normal; }
+.table-scroll :is(.badge, .button) { white-space: nowrap; }
 @media (max-width: 1023px) {
   .header-inner > .account > div { display: none; }
   .header-inner > .account { margin-left: 0; }
@@ -219,6 +221,52 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
   .pagination { flex-wrap: wrap; }
   .metric { padding: 14px; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .queue-table { overflow: visible; padding: 0 10px; }
+  .queue-table table, .queue-table tbody { display: block; min-width: 0; }
+  .queue-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .queue-table tbody { display: grid; gap: 10px; }
+  .queue-table tbody tr {
+    display: block;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  .queue-table td {
+    position: relative;
+    display: block;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    padding: 4px 0 4px calc(min(33%, 105px) + 8px);
+    white-space: normal;
+  }
+  .queue-table td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    width: min(33%, 105px);
+    color: var(--muted);
+    font-size: .78rem;
+    font-weight: 650;
+    overflow-wrap: normal;
+  }
+  .queue-table td:empty { display: none; }
+  .queue-table td:first-child {
+    padding: 0 0 7px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .queue-table td:first-child::before { content: none; }
+  .queue-table td .button { min-height: 42px; }
+  .queue-table td:last-child:not([data-label="Status"]) { padding: 7px 0 0; }
+  .queue-table td:last-child:not([data-label="Status"])::before { content: none; }
 }
 @media (max-width: 374px) {
   .header-inner { gap: 6px 8px; }

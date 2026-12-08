@@ -1347,6 +1347,10 @@ export function billingListPage(context, { rows, q, page, status, mode, hasNext 
 
 export function billingVisitPage(context, { visit, charges, issued, reservations = [], error, invoiceId }) {
   const groups = { service: 'Hospital services', lab: 'Laboratory tests', dispense: 'Dispensed medicines' };
+  const consultation = charges.filter(item => item.key.startsWith('consultation:'));
+  const totalFor = items => items.reduce((total, item) => total + BigInt(item.amountMinor), 0n);
+  const baseTotal = totalFor(consultation);
+  const clinicalTotal = totalFor(charges.filter(item => /^(consultation|lab|dispense):/.test(item.key)));
   return layout({ ...context, title: 'Visit charges', active: '/billing', content: `
     ${titleBlock('Visit charges', escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
       '<a class="button secondary" href="/billing?mode=visits">Back to visits</a>')}
@@ -1360,23 +1364,27 @@ export function billingVisitPage(context, { visit, charges, issued, reservations
         <div><button class="button primary">Issue reserved medicine invoice</button></div>
       </form>`).join('')}
     </section>` : ''}
-    <section class="panel form-panel">
-      <h2>Available charges</h2>
-      ${charges.length ? `<form method="post" action="/billing/visits/${visit._id}" class="stack">
+    <section class="panel form-panel invoice-builder">
+      <h2>Build an invoice</h2>
+      ${charges.length ? `<p>Select charges to include. Any consultation fee due is included automatically.</p>
+      <form method="post" action="/billing/visits/${visit._id}" class="stack" data-invoice-builder
+        data-base-total="${baseTotal}" data-clinical-total="${clinicalTotal}">
         ${csrfField(context.csrf)}<input type="hidden" name="invoiceId" value="${escape(invoiceId)}">
-        ${charges.filter(item => item.key.startsWith('consultation:')).map(item =>
+        ${consultation.map(item =>
           `<p><strong>Automatically included:</strong> ${escape(item.description)} · ${tzMoney(item.amountMinor)}</p>`).join('')}
         ${Object.entries(groups).map(([key, label]) => {
           const items = charges.filter(item => item.key.startsWith(key + ':'));
           return items.length ? `<fieldset><legend>${label}</legend><div class="choices">
-            ${items.map(item => `<label><input type="checkbox" name="charges" value="${escape(item.key)}">
-              <span>${escape(item.description)} · ${item.quantity} × ${tzMoney(item.unitPriceMinor)}</span></label>`).join('')}
+            ${items.map(item => `<label class="invoice-choice"><input type="checkbox" name="charges" value="${escape(item.key)}" data-amount="${item.amountMinor}">
+              <span>${escape(item.description)}<small>${item.quantity} × ${tzMoney(item.unitPriceMinor)}</small></span>
+              <strong>${tzMoney(item.amountMinor)}</strong></label>`).join('')}
           </div></fieldset>` : '';
         }).join('')}
-        <div class="form-actions">
-          <button class="button primary" name="mode" value="automatic">Invoice all clinical charges</button>
-          <button class="button secondary" name="mode" value="selected">Invoice selected charges</button>
+        <div class="invoice-builder-actions">
+          <div><output data-invoice-total aria-live="polite">${tzMoney(baseTotal)}</output><button class="button primary" name="mode" value="selected">Invoice selected charges</button></div>
+          <div><output data-invoice-clinical aria-live="polite">${tzMoney(clinicalTotal)}</output><button class="button secondary" name="mode" value="automatic">Invoice all clinical charges</button></div>
         </div>
+        <p class="field-help">All clinical charges includes unbilled lab tests and dispensed medicines. Add other services by selecting them above.</p>
       </form>` : '<p>There are no unbilled charges for this visit.</p>'}
     </section>
     <section class="panel list-panel patient-history nursing-history"><h2>Invoices for this visit</h2>
@@ -1386,25 +1394,37 @@ export function billingVisitPage(context, { visit, charges, issued, reservations
 export function billingInvoicePage(context, { invoice, recorded, error, values, paymentId, notice }) {
   const outstanding = invoice.status === 'cancelled' ? 0 : invoice.totalMinor - invoice.paidMinor;
   return layout({ ...context, title: 'Invoice', active: '/billing', content: `
-    ${titleBlock('Invoice', invoiceNumber(invoice._id) + ' · ' + escape(invoice.patientName),
-      '<a class="button secondary" href="/billing">Back to billing</a>')}
+    <div class="invoice-controls form-actions">
+      <a class="button secondary" href="/billing">Back to billing</a>
+      <button class="button primary" type="button" data-print>Print invoice</button>
+    </div>
     ${flash(notice, error)}
     ${invoice.status === 'cancelled' ? '<p class="notice error">The unpaid medicine reservation was released. Do not collect payment for this invoice.</p>' : ''}
     ${invoice.medicineReservationId && outstanding > 0
       ? `<p class="notice pending">Medicine stock is held until ${visitDateTime.format(new Date(invoice.reservationExpiresAt))} EAT. Collect the full payment before that time.</p>`
       : ''}
-    <dl class="metrics">
-      <div class="panel metric"><dt>Invoice total</dt><dd>${tzMoney(invoice.totalMinor)}</dd></div>
-      <div class="panel metric"><dt>Payments received</dt><dd>${tzMoney(invoice.paidMinor)}</dd></div>
-      <div class="panel metric"><dt>Outstanding balance</dt><dd>${tzMoney(outstanding)}</dd></div>
-    </dl>
-    <section class="panel list-panel patient-history"><h2>Invoice items ${invoiceBadge(invoice.status)}</h2>
+    <article class="panel invoice-document">
+      <header class="invoice-document-header">
+        <img src="/assets/salvare-hospital.png" alt="Salvare Hospital" width="887" height="443">
+        <div><h1>Invoice</h1><span class="patient-number">${invoiceNumber(invoice._id)}</span></div>
+      </header>
+      <dl class="invoice-document-details">
+        <div><dt>Patient</dt><dd>${escape(invoice.patientName)}${invoice.patientId ? `<span class="cell-meta patient-number">${patientNumber(invoice.patientId)}</span>` : ''}</dd></div>
+        ${invoice.createdAt ? `<div><dt>Issued</dt><dd>${visitDateTime.format(new Date(invoice.createdAt))} EAT</dd></div>` : ''}
+        <div><dt>Status</dt><dd>${invoiceBadge(invoice.status)}</dd></div>
+      </dl>
+      <h2>Invoice items</h2>
       <div class="table-scroll manage-table" tabindex="0" role="region" aria-label="Invoice items"><table>
         <thead><tr><th scope="col">Charge</th><th scope="col">Quantity</th><th scope="col">Unit price (TZS)</th><th scope="col">Amount (TZS)</th></tr></thead>
         <tbody>${invoice.items.map(item => `<tr><td>${escape(item.description)}</td><td>${item.quantity}</td>
           <td>${formatPrice(item.unitPriceMinor)}</td><td>${formatPrice(item.amountMinor)}</td></tr>`).join('')}</tbody>
       </table></div>
-    </section>
+      <dl class="invoice-document-totals">
+        <div><dt>Invoice total</dt><dd>${tzMoney(invoice.totalMinor)}</dd></div>
+        <div><dt>Payments received</dt><dd>${tzMoney(invoice.paidMinor)}</dd></div>
+        <div><dt>Outstanding balance</dt><dd>${tzMoney(outstanding)}</dd></div>
+      </dl>
+    </article>
     ${outstanding > 0 && can(context.user, 'payments.receive') ? `<section class="panel form-panel nursing-history">
       <h2>Record payment</h2>
       <form method="post" action="/billing/invoices/${invoice._id}/payments" class="form-grid">

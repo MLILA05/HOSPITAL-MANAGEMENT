@@ -7,6 +7,28 @@ document.addEventListener('click', event => {
   if (event.target.closest('[data-print]')) window.print();
 });
 
+const invoiceBuilder = document.querySelector('[data-invoice-builder]');
+if (invoiceBuilder) {
+  const money = amount => 'TZS ' + (amount / 100n).toLocaleString('en-TZ') + '.' + String(amount % 100n).padStart(2, '0');
+  const choices = [...invoiceBuilder.querySelectorAll('input[name="charges"]')];
+  const selected = invoiceBuilder.querySelector('[data-invoice-total]');
+  const all = invoiceBuilder.querySelector('[data-invoice-clinical]');
+  function showInvoiceTotals() {
+    let selectedTotal = BigInt(invoiceBuilder.dataset.baseTotal);
+    let allTotal = BigInt(invoiceBuilder.dataset.clinicalTotal);
+    for (const choice of choices) {
+      if (!choice.checked) continue;
+      const amount = BigInt(choice.dataset.amount);
+      selectedTotal += amount;
+      if (choice.value.startsWith('service:')) allTotal += amount;
+    }
+    selected.value = money(selectedTotal);
+    all.value = money(allTotal);
+  }
+  invoiceBuilder.addEventListener('change', showInvoiceTotals);
+  showInvoiceTotals();
+}
+
 const passwordToggle = document.querySelector('.sign-in-password-toggle');
 if (passwordToggle) {
   const password = document.getElementById(passwordToggle.getAttribute('aria-controls'));

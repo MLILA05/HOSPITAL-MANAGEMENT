@@ -294,10 +294,15 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
 .staff-menu .account > div { display: block; min-width: 0; }
 .compact-staff :is(.badge, .button) { white-space: nowrap; overflow-wrap: normal; }
 
-.dashboard-main { min-width: 0; padding-block: 18px calc(84px + env(safe-area-inset-bottom)); }
+.dashboard-page :is(.header-inner, .dashboard-layout) {
+  width: auto;
+  margin-inline: clamp(12px, 1.35vw, 24px);
+}
+.dashboard-page .header-inner > .brand { font-size: .8125rem; }
+.dashboard-main { min-width: 0; padding-block: 16px calc(84px + env(safe-area-inset-bottom)); }
 .dashboard-heading, .dashboard-section, .dashboard-payments, .dashboard-attention { margin-bottom: 16px; }
-.dashboard-heading h1 { font-size: 18px; font-weight: 550; letter-spacing: 0; line-height: 1.35; }
-.dashboard-heading p { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.dashboard-heading h1 { font-size: 1rem; font-weight: 600; letter-spacing: 0; line-height: 1.35; }
+.dashboard-heading p { font-size: .75rem; color: var(--muted); margin-top: 3px; }
 .dashboard-section h2, .dashboard-payments h2 {
   font-size: 12px;
   font-weight: 600;
@@ -318,7 +323,7 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
   display: block;
   margin: 5px 0 0;
   line-height: 1.15;
-  font-size: 24px;
+  font-size: 1.375rem;
   font-weight: 720;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -347,7 +352,7 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
 .dashboard-quick .button { min-height: 44px; font-size: 12px; gap: 6px; padding: 5px; border-color: var(--line); }
 .dashboard-quick .ui-icon { width: 15px; height: 15px; color: var(--brand); }
 .dashboard-more { margin-top: 8px; }
-.dashboard-more summary { cursor: pointer; width: fit-content; color: var(--brand); padding-block: 10px; min-height: 40px; font-size: .875rem; font-weight: 650; }
+.dashboard-more summary { cursor: pointer; width: fit-content; color: var(--brand); padding-block: 10px; min-height: 40px; font-size: .8125rem; font-weight: 650; }
 .dashboard-more .button { white-space: normal; }
 .dashboard-section { scroll-margin-top: 72px; }
 
@@ -364,7 +369,7 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
   padding: 6px 9px;
   border-radius: 7px;
   color: var(--muted);
-  font-size: .82rem;
+  font-size: .75rem;
   font-weight: 650;
   line-height: 1.25;
   text-decoration: none;
@@ -450,7 +455,7 @@ td, th, .metric dd, .page-heading, .form-panel { overflow-wrap: anywhere; }
 }
 
 @media (min-width: 768px) {
-  .dashboard-layout { display: grid; grid-template-columns: clamp(186px, 18vw, 218px) minmax(0, 1fr); gap: clamp(16px, 2.4vw, 28px); align-items: start; }
+  .dashboard-layout { display: grid; grid-template-columns: clamp(178px, 15vw, 205px) minmax(0, 1fr); gap: clamp(14px, 1.5vw, 22px); align-items: start; }
   .dashboard-sidebar {
     display: block;
     position: sticky;

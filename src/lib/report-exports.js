@@ -1,12 +1,16 @@
+import { readFileSync } from 'node:fs';
 import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 import { reportCell } from './reports.js';
 
+const logoUrl = new URL('../../public/assets/salvare-hospital.png', import.meta.url);
+
 export async function reportPdf(report, period, rows) {
   const doc = new PDFDocument({
     size: 'A4', layout: 'landscape', margin: 42, autoFirstPage: false,
-    info: { Title: report.title, Author: 'Hospital Management System' },
+    info: { Title: report.title, Author: 'Salvare Hospital' },
   });
+  const logo = doc.openImage(readFileSync(logoUrl));
   const chunks = [];
   const complete = new Promise((resolve, reject) => {
     doc.on('data', chunk => chunks.push(chunk));
@@ -48,10 +52,14 @@ export async function reportPdf(report, period, rows) {
     widths = report.columns.map(({ width }) => whole * width / weights);
     positions = widths.map((_, index) => margin + widths.slice(0, index).reduce((sum, value) => sum + value, 0));
     bottom = doc.page.height - 69;
-    doc.font('Helvetica').fontSize(10).fillColor('black').text('Hospital Management System', margin, margin);
-    doc.font('Helvetica-Bold').fontSize(23).text(report.title, margin, margin + 18);
-    doc.font('Helvetica').fontSize(10).text(period, margin, margin + 49);
-    doc.text(report.description, margin, margin + 66, { width: whole, lineGap: 2 });
+    const logoWidth = 128;
+    const logoHeight = 64;
+    const headingWidth = whole - logoWidth - 20;
+    doc.image(logo, doc.page.width - margin - logoWidth, margin, { fit: [logoWidth, logoHeight], align: 'right' });
+    doc.font('Helvetica').fontSize(10).fillColor('black').text('Salvare Hospital', margin, margin, { width: headingWidth });
+    doc.font('Helvetica-Bold').fontSize(23).text(report.title, margin, margin + 17, { width: headingWidth });
+    doc.font('Helvetica').fontSize(10).text(period, margin, doc.y + 5, { width: headingWidth });
+    doc.text(report.description, margin, Math.max(doc.y + 8, margin + logoHeight + 7), { width: whole, lineGap: 2 });
     y = doc.y + 13;
     doc.fontSize(9).text('Page ' + pageNumber, margin, doc.page.height - 58, { width: whole, align: 'right', lineBreak: false });
     tableRow(report.columns.map(item => item.title), true);

@@ -1,4 +1,4 @@
-import app, { getDatabase } from './server.js';
+import app, { getDatabase } from '../src/app.js';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);

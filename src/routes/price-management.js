@@ -1,4 +1,4 @@
-import { priceManagementPage } from './views.js';
+import { priceManagementPage } from '../views/index.js';
 
 const sources = {
   tests: { label: 'Laboratory tests', key: 'labTests', collection: 'lab_tests', path: '/lab-tests' },

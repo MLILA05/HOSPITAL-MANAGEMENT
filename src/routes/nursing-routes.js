@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
-import { patientId } from './patients.js';
-import { parseVitals, vitalFields } from './nursing.js';
-import { errorPage, nursingAssessmentPage, nursingAssignmentPage, nursingQueuePage } from './views.js';
+import { patientId } from '../lib/patients.js';
+import { parseVitals, vitalFields } from '../lib/nursing.js';
+import { errorPage, nursingAssessmentPage, nursingAssignmentPage, nursingQueuePage } from '../views/index.js';
 
 const openStatuses = ['waiting', 'in_consultation'];
 const visitStatuses = [...openStatuses, 'closed'];

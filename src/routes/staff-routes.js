@@ -1,9 +1,9 @@
 import { ObjectId } from 'mongodb';
-import { acceptablePassword, hashPassword, verifyPassword } from './auth.js';
-import { writeAudit } from './audit.js';
-import { can, roles, userRoles } from './roles.js';
-import { formatPrice } from './laboratory.js';
-import { dashboardPage, departmentsPage, errorPage, hospitalConfigurationPage, staffPage, staffPasswordPage } from './views.js';
+import { acceptablePassword, hashPassword, verifyPassword } from '../lib/auth.js';
+import { writeAudit } from '../lib/audit.js';
+import { can, roles, userRoles } from '../lib/roles.js';
+import { formatPrice } from '../lib/laboratory.js';
+import { dashboardPage, departmentsPage, errorPage, hospitalConfigurationPage, staffPage, staffPasswordPage } from '../views/index.js';
 
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
 const objectId = value => /^[a-f0-9]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;

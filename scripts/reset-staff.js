@@ -1,7 +1,7 @@
-import { acceptablePassword, hashPassword } from './auth.js';
-import { writeAudit } from './audit.js';
+import { acceptablePassword, hashPassword } from '../src/lib/auth.js';
+import { writeAudit } from '../src/lib/audit.js';
 import { readPassword } from './cli-password.js';
-import { connectDatabase } from './database.js';
+import { connectDatabase } from '../src/database.js';
 
 let client;
 try {

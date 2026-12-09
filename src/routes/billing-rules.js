@@ -1,4 +1,4 @@
-import { billingRulesPage, errorPage } from './views.js';
+import { billingRulesPage, errorPage } from '../views/index.js';
 
 const id = 'billing';
 const unpaid = { $in: ['unpaid', 'partial'] };

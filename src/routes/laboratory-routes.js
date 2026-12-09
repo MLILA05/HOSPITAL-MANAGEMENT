@@ -1,9 +1,9 @@
 import { ObjectId } from 'mongodb';
-import { can } from './roles.js';
+import { can } from '../lib/roles.js';
 import { laboratoryPaymentBlock } from './billing-rules.js';
-import { effectiveLabPrice, labLabels, parsePrice } from './laboratory.js';
-import { patientId } from './patients.js';
-import { errorPage, labCataloguePage, labDetailPage, labQueuePage } from './views.js';
+import { effectiveLabPrice, labLabels, parsePrice } from '../lib/laboratory.js';
+import { patientId } from '../lib/patients.js';
+import { errorPage, labCataloguePage, labDetailPage, labQueuePage } from '../views/index.js';
 
 const statuses = Object.keys(labLabels);
 const pageSize = 20;

@@ -1,5 +1,5 @@
-import { connectDatabase, roles } from './database.js';
-import { acceptablePassword, hashPassword } from './auth.js';
+import { connectDatabase, roles } from '../src/database.js';
+import { acceptablePassword, hashPassword } from '../src/lib/auth.js';
 import { readPassword } from './cli-password.js';
 
 const [, , role, rawUsername, ...nameParts] = process.argv;

@@ -1,7 +1,7 @@
-import { can } from './roles.js';
-import { reports } from './reports.js';
-import { reportPdf, reportWorkbook } from './report-exports.js';
-import { errorPage, reportsPage } from './views.js';
+import { can } from '../lib/roles.js';
+import { reports } from '../lib/reports.js';
+import { reportPdf, reportWorkbook } from '../lib/report-exports.js';
+import { errorPage, reportsPage } from '../views/index.js';
 
 const pageSize = 25;
 const exportLimit = 5000;

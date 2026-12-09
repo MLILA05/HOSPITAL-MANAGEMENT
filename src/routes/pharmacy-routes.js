@@ -1,11 +1,11 @@
 import { ObjectId } from 'mongodb';
-import { writeAudit } from './audit.js';
-import { can } from './roles.js';
+import { writeAudit } from '../lib/audit.js';
+import { can } from '../lib/roles.js';
 import { pharmacyPaymentBlock } from './billing-rules.js';
-import { effectiveLabPrice as effectiveMedicinePrice, parsePrice } from './laboratory.js';
-import { handOverReservation, releaseExpiredReservations, releaseReservation, reserveMedicine, ReservationConflict, reservationType } from './medicine-reservations.js';
-import { patientId } from './patients.js';
-import { errorPage, medicinePage, pharmacyQueuePage, prescriptionPage, stockPage } from './views.js';
+import { effectiveLabPrice as effectiveMedicinePrice, parsePrice } from '../lib/laboratory.js';
+import { handOverReservation, releaseExpiredReservations, releaseReservation, reserveMedicine, ReservationConflict, reservationType } from '../lib/medicine-reservations.js';
+import { patientId } from '../lib/patients.js';
+import { errorPage, medicinePage, pharmacyQueuePage, prescriptionPage, stockPage } from '../views/index.js';
 
 const oid = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
 const integer = value => /^\d{1,7}$/.test(value) ? Number(value) : null;

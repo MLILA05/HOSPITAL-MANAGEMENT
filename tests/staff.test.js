@@ -7,7 +7,7 @@ import { ObjectId } from 'mongodb';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import ExcelJS from 'exceljs';
-import { hashPassword } from '../auth.js';
+import { hashPassword } from '../src/lib/auth.js';
 
 const initialPassword = 'Test-initial-password';
 const newPassword = 'Test-personal-password';
@@ -16,7 +16,7 @@ test('hospital workflows enforce role-based access through reporting and exports
   process.env.MONGODB_URI = process.env.HMS_TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
   process.env.MONGODB_DATABASE = 'hms_test_' + randomUUID().replaceAll('-', '');
   process.env.SECURE_COOKIES = 'false';
-  const { default: app, getDatabase } = await import('../server.js');
+  const { default: app, getDatabase } = await import('../src/app.js');
   const { client, staff, departments } = await getDatabase();
   const listener = app.listen(0, '127.0.0.1');
   await once(listener, 'listening');
@@ -733,7 +733,7 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal(await auditLogs.countDocuments({ action: 'pharmacy.dispense' }), 3);
     assert.ok(await auditLogs.countDocuments({ action: 'report.exported' }) >= 2);
 
-    const reset = spawn(process.execPath, ['reset-staff.js', 'legacydoctor'], {
+    const reset = spawn(process.execPath, ['scripts/reset-staff.js', 'legacydoctor'], {
       cwd: process.cwd(), env: process.env, stdio: ['pipe','pipe','pipe'],
     });
     let resetLog = '';

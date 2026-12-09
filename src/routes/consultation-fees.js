@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
-import { effectiveLabPrice as effectiveFee, parsePrice } from './laboratory.js';
-import { consultationFeesPage, errorPage } from './views.js';
+import { effectiveLabPrice as effectiveFee, parsePrice } from '../lib/laboratory.js';
+import { consultationFeesPage, errorPage } from '../views/index.js';
 
 const oid = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
 

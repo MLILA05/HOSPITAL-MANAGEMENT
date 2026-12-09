@@ -1,10 +1,10 @@
 import { ObjectId } from 'mongodb';
-import { writeAudit } from './audit.js';
-import { effectiveLabPrice as effectiveServicePrice, parsePrice } from './laboratory.js';
-import { invoiceLabels, paymentMethods, visitCharges } from './billing.js';
-import { patientId } from './patients.js';
-import { releaseExpiredReservations, reservationType } from './medicine-reservations.js';
-import { billingInvoicePage, billingListPage, billingVisitPage, errorPage, receiptPage, serviceCataloguePage } from './views.js';
+import { writeAudit } from '../lib/audit.js';
+import { effectiveLabPrice as effectiveServicePrice, parsePrice } from '../lib/laboratory.js';
+import { invoiceLabels, paymentMethods, visitCharges } from '../lib/billing.js';
+import { patientId } from '../lib/patients.js';
+import { releaseExpiredReservations, reservationType } from '../lib/medicine-reservations.js';
+import { billingInvoicePage, billingListPage, billingVisitPage, errorPage, receiptPage, serviceCataloguePage } from '../views/index.js';
 
 const id = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
 const visitStatus = { $in: ['waiting','in_consultation','closed'] };

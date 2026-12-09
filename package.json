@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node --env-file-if-exists=.env start.js",
-    "staff:create": "node --env-file-if-exists=.env create-staff.js",
+    "start": "node --env-file-if-exists=.env scripts/start.js",
+    "staff:create": "node --env-file-if-exists=.env scripts/create-staff.js",
     "test": "node --test",
-    "staff:reset": "node --env-file-if-exists=.env reset-staff.js"
+    "staff:reset": "node --env-file-if-exists=.env scripts/reset-staff.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

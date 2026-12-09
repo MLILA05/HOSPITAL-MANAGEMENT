@@ -1,5 +1,5 @@
-import { auditActions } from './audit.js';
-import { auditPage } from './views.js';
+import { auditActions } from '../lib/audit.js';
+import { auditPage } from '../views/index.js';
 
 const pageSize = 25;
 

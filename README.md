@@ -2,6 +2,15 @@
 
 A staff web application for registering patients and managing appointment requests. It uses Node.js, Express, MongoDB, and HTML, CSS and JavaScript.
 
+## Project folders
+
+- `src/` contains the Express app, database setup, routes, shared logic and server-rendered views.
+- `public/` contains browser scripts, styles and images.
+- `scripts/` contains local startup and staff account commands.
+- `tests/` contains automated tests.
+- `docs/` contains the deployment and operations guide.
+- `server.js` is the Vercel entry point.
+
 ## Run locally
 
 1. Install Node.js 24 or later and start MongoDB. The default connection is mongodb://127.0.0.1:27017.
@@ -101,4 +110,4 @@ The Vercel deployment uses MongoDB for live testing. Use sample data. The Postgr
 
 ## Operations
 
-See [Operations](OPERATIONS.md) for deployment checks, operator password recovery, the audit log, backup and restore procedures, and application routes.
+See [Operations](docs/OPERATIONS.md) for deployment checks, operator password recovery, the audit log, backup and restore procedures, and application routes.

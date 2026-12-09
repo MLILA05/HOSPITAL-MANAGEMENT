@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
-import { can } from './roles.js';
-import { normalizePhone, patientId, patientSearch } from './patients.js';
-import { errorPage, patientDirectory, patientPage, patientProfile } from './views.js';
+import { can } from '../lib/roles.js';
+import { normalizePhone, patientId, patientSearch } from '../lib/patients.js';
+import { errorPage, patientDirectory, patientPage, patientProfile } from '../views/index.js';
 
 const pageSize = 20;
 

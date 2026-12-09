@@ -1,6 +1,6 @@
 import { MongoClient } from 'mongodb';
 
-export { roles } from './roles.js';
+export { roles } from './lib/roles.js';
 
 export async function connectDatabase() {
   const client = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {

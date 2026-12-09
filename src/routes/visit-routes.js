@@ -1,10 +1,10 @@
 import { ObjectId } from 'mongodb';
-import { availableDoctors, can } from './roles.js';
-import { effectiveLabPrice } from './laboratory.js';
+import { availableDoctors, can } from '../lib/roles.js';
+import { effectiveLabPrice } from '../lib/laboratory.js';
 import { availableConsultationFees } from './consultation-fees.js';
-import { releaseExpiredReservations } from './medicine-reservations.js';
-import { patientId, patientSearch } from './patients.js';
-import { consultationPage, errorPage, visitListPage, walkInPage } from './views.js';
+import { releaseExpiredReservations } from '../lib/medicine-reservations.js';
+import { patientId, patientSearch } from '../lib/patients.js';
+import { consultationPage, errorPage, visitListPage, walkInPage } from '../views/index.js';
 
 const visitStates = ['waiting', 'in_consultation', 'closed'];
 const pageSize = 20;

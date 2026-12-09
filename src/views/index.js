@@ -1,10 +1,10 @@
-import { can, roleNames, roles, userRoles } from './roles.js';
-import { patientNumber } from './patients.js';
-import { vitalFields } from './nursing.js';
-import { formatPrice, labLabels, publishedResult } from './laboratory.js';
-import { invoiceLabels, invoiceNumber, paymentMethods, receiptNumber } from './billing.js';
-import { reportCell } from './reports.js';
-import { auditActions } from './audit.js';
+import { can, roleNames, roles, userRoles } from '../lib/roles.js';
+import { patientNumber } from '../lib/patients.js';
+import { vitalFields } from '../lib/nursing.js';
+import { formatPrice, labLabels, publishedResult } from '../lib/laboratory.js';
+import { invoiceLabels, invoiceNumber, paymentMethods, receiptNumber } from '../lib/billing.js';
+import { reportCell } from '../lib/reports.js';
+import { auditActions } from '../lib/audit.js';
 
 const escape = (value = '') => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',

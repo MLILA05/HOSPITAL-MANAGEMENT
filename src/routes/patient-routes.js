@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { can } from '../lib/roles.js';
-import { normalizePhone, patientId, patientSearch } from '../lib/patients.js';
+import { nextPatientNumber, normalizePhone, patientId, patientSearch } from '../lib/patients.js';
 import { errorPage, patientDirectory, patientPage, patientProfile } from '../views/index.js';
 
 const pageSize = 20;
@@ -61,17 +61,10 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
         values, today: today(), error: 'Check the name, date of birth, telephone number and optional demographic details.',
       }));
     }
-    const sequence = await settings.findOneAndUpdate({ _id: 'patient-number-sequence' }, [
-      { $set: { next: { $add: [{ $ifNull: ['$next', 99999] }, 1] } } },
-    ], { upsert: true, returnDocument: 'after' });
-    if (sequence.next > 999999) {
-      return res.status(503).send(patientPage(req.context, {
-        values, today: today(), error: 'No patient numbers remain. Contact the system administrator.',
-      }));
-    }
     const _id = new ObjectId();
+    const number = await nextPatientNumber(settings);
     await patients.insertOne({
-      _id, ...values, patientNumber: String(sequence.next), phone: normalizePhone(values.phone), recordVersion: 0,
+      _id, ...values, patientNumber: number, phone: normalizePhone(values.phone), recordVersion: 0,
       createdAt: new Date(), registeredBy: req.context.user._id,
     });
     await req.audit('patient.registered', _id);

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { ObjectId } from 'mongodb';
+import { migratePatientNumbers } from '../src/lib/patients.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import ExcelJS from 'exceljs';
@@ -134,8 +135,8 @@ test('hospital workflows enforce role-based access through reporting and exports
     const profilePath = registration.location.split('?')[0];
     const patientId = profilePath.split('/').at(-1);
     const profile = await employeeBrowser.request(registration.location);
-    const patientNumber = profile.body.match(/value="(\d{6})" readonly data-registered-number/)?.[1];
-    assert.ok(patientNumber, 'Registration should show the six-digit patient number.');
+    const patientNumber = profile.body.match(/value="(HMS-\d+)" readonly data-registered-number/)?.[1];
+    assert.equal(patientNumber, 'HMS-1');
     assert.match(profile.body, /data-copy-patient-number/);
     assert.doesNotMatch((await employeeBrowser.request(profilePath)).body, /data-patient-registered/);
     assert.match(profile.body, new RegExp(patientNumber));
@@ -154,12 +155,21 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.match(amended.body, /Arusha/);
     assert.match(amended.body, new RegExp(patientNumber));
     assert.doesNotMatch(amended.body, /Stale change/);
-    const { patients } = await getDatabase();
+    const patientDatabase = await getDatabase();
+    const { patients } = patientDatabase;
     const { insertedId: oldPatient } = await patients.insertOne({
       name: 'Existing Patient', dateOfBirth: '1989-01-01', phone: '0712001111',
     });
     assert.match((await employeeBrowser.request('/patients/' + oldPatient)).body,
       new RegExp('HMS-' + oldPatient.toString().toUpperCase()));
+    const { insertedId: sixDigitPatient } = await patients.insertOne({
+      name: 'Six Digit Patient', patientNumber: '100005', dateOfBirth: '1985-01-01', phone: '0712001112',
+    });
+    await migratePatientNumbers(patientDatabase);
+    await migratePatientNumbers(patientDatabase);
+    assert.equal((await patients.findOne({ _id: oldPatient })).patientNumber, 'HMS-2');
+    assert.equal((await patients.findOne({ _id: sixDigitPatient })).patientNumber, 'HMS-3');
+    assert.match((await employeeBrowser.request('/patients?q=100005')).body, /Six Digit Patient/);
     assert.equal((await employeeBrowser.request('/patients/' + oldPatient + '/edit', {
       ...sample, name: 'Existing Patient Updated', revision: '0',
     })).status, 303);

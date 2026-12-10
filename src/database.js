@@ -1,4 +1,5 @@
 import { MongoClient } from 'mongodb';
+import { migratePatientNumbers } from './lib/patients.js';
 
 export { roles } from './lib/roles.js';
 
@@ -68,6 +69,7 @@ export async function connectDatabase() {
       appointments.createIndex({ 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
       appointments.createIndex({ doctorId: 1, 'visit.openedAt': -1, _id: -1 }, { partialFilterExpression: { 'visit.openedAt': { $exists: true } } }),
     ]);
+    await migratePatientNumbers({ client, patients, appointments, invoices, settings });
     return { client, staff, departments, sessions, patients, appointments, labTests, medicines, medicineBatches, stockMovements, consultationFees, settings, billingServices, invoices, payments, auditLogs, signInLimits };
   } catch (error) {
     await client.close();

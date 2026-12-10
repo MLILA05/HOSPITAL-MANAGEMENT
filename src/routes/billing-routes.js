@@ -10,7 +10,7 @@ const id = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(
 const visitStatus = { $in: ['waiting','in_consultation','closed'] };
 const pageSize = 20;
 const billableVisit = {
-  patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, date: 1, kind: 1,
+  patientId: 1, patientNumber: 1, legacyPatientNumber: 1, patientName: 1, doctorName: 1, date: 1, kind: 1,
   'visit.status': 1, 'visit.openedAt': 1, 'visit.billedChargeKeys': 1, 'visit.consultationFee': 1,
   'visit.labOrders._id': 1, 'visit.labOrders.testName': 1, 'visit.labOrders.priceMinor': 1,
   'visit.prescriptions._id': 1, 'visit.prescriptions.medicineName': 1, 'visit.prescriptions.strength': 1,
@@ -124,7 +124,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     const filter = invoiceMatch && mode === 'invoices' ? { _id: id(invoiceMatch[1]) } : patientRecordSearch(q);
     const rows = mode === 'visits'
       ? await appointments.find({ ...filter, 'visit.status': visitStatus }, {
-        projection: { patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, 'visit.openedAt': 1, 'visit.status': 1 },
+        projection: { patientId: 1, patientNumber: 1, legacyPatientNumber: 1, patientName: 1, doctorName: 1, 'visit.openedAt': 1, 'visit.status': 1 },
       }).sort({ 'visit.openedAt': -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray()
       : await invoices.find({ ...filter, ...(status ? { status } : {}) }, { projection: { items: 0, chargeKeys: 0 } })
         .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
@@ -176,7 +176,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         }, { $set: { invoiceIssuedAt: now } }, { session });
         const visit = hold && await appointments.findOne({ _id: visitId, 'visit.status': visitStatus,
           'visit.prescriptions': { $elemMatch: { _id: hold.prescriptionId, reservationId: key } },
-        }, { session, projection: { patientId: 1, patientNumber: 1, patientName: 1 } });
+        }, { session, projection: { patientId: 1, patientNumber: 1, legacyPatientNumber: 1, patientName: 1 } });
         if (!visit) throw new BillingConflict('This reservation has expired or is unavailable. Ask Pharmacy to confirm the stock again.');
         const totalMinor = hold.quantity * hold.unitPriceMinor;
         if (!Number.isSafeInteger(totalMinor) || totalMinor < 0 || totalMinor > 999999999999) {
@@ -186,7 +186,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
           unitPriceMinor: hold.unitPriceMinor, quantity: hold.quantity, amountMinor: totalMinor };
         await invoices.insertOne({
           _id: key, visitId, medicineReservationId: key, reservationExpiresAt: hold.expiresAt,
-          patientId: visit.patientId, patientNumber: visit.patientNumber, patientName: visit.patientName, chargeKeys: [item.key], items: [item],
+          patientId: visit.patientId, patientNumber: visit.patientNumber, legacyPatientNumber: visit.legacyPatientNumber, patientName: visit.patientName, chargeKeys: [item.key], items: [item],
           totalMinor, paidMinor: 0, status: totalMinor ? 'unpaid' : 'paid',
           createdAt: now, createdBy: actor._id, createdByName: actor.name,
         }, { session });
@@ -247,7 +247,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
         }, { $addToSet: { 'visit.billedChargeKeys': { $each: chargeKeys } } }, { session });
         if (!claimed.modifiedCount) throw new BillingConflict('These charges have already been invoiced.');
         await invoices.insertOne({
-          ...invoiceKey, chargeKeys, patientId: visit.patientId, patientNumber: visit.patientNumber, patientName: visit.patientName, items, totalMinor, paidMinor: 0,
+          ...invoiceKey, chargeKeys, patientId: visit.patientId, patientNumber: visit.patientNumber, legacyPatientNumber: visit.legacyPatientNumber, patientName: visit.patientName, items, totalMinor, paidMinor: 0,
           status: totalMinor === 0 ? 'paid' : 'unpaid', createdAt: new Date(), createdByName: actor.name,
         }, { session });
         await writeAudit(auditLogs, actor, 'billing.invoice', invoiceId, session);
@@ -340,7 +340,7 @@ export function registerBillingRoutes(app, { getDatabase, signedIn, requirePermi
     const { invoices, payments } = await getDatabase();
     const payment = _id && await payments.findOne({ _id });
     if (!payment) return unavailable(req, res);
-    const invoice = await invoices.findOne({ _id: payment.invoiceId }, { projection: { patientId: 1, patientNumber: 1, patientName: 1 } });
+    const invoice = await invoices.findOne({ _id: payment.invoiceId }, { projection: { patientId: 1, patientNumber: 1, legacyPatientNumber: 1, patientName: 1 } });
     if (!invoice) return unavailable(req, res);
     res.send(receiptPage(req.context, invoice, payment));
   });

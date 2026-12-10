@@ -42,7 +42,7 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
     const q = field(req.query.q).slice(0, 120);
     const page = requestedPage(req.query.page);
     const rows = await patients.find(patientSearch(q), {
-      projection: { name: 1, dateOfBirth: 1, phone: 1 },
+      projection: { name: 1, dateOfBirth: 1, phone: 1, patientNumber: 1 },
     }).sort({ _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     res.send(patientDirectory(req.context, {
       q, page, rows: rows.slice(0, pageSize), hasNext: rows.length > pageSize && page < 100000,
@@ -54,16 +54,24 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
   });
 
   app.post('/patients', signedIn, canRegister, checkCsrf, async (req, res) => {
-    const { patients } = await getDatabase();
+    const { patients, settings } = await getDatabase();
     const values = readPatientForm(req.body);
     if (!isValid(values)) {
       return res.status(400).send(patientPage(req.context, {
         values, today: today(), error: 'Check the name, date of birth, telephone number and optional demographic details.',
       }));
     }
+    const sequence = await settings.findOneAndUpdate({ _id: 'patient-number-sequence' }, [
+      { $set: { next: { $add: [{ $ifNull: ['$next', 99999] }, 1] } } },
+    ], { upsert: true, returnDocument: 'after' });
+    if (sequence.next > 999999) {
+      return res.status(503).send(patientPage(req.context, {
+        values, today: today(), error: 'No patient numbers remain. Contact the system administrator.',
+      }));
+    }
     const _id = new ObjectId();
     await patients.insertOne({
-      _id, ...values, phone: normalizePhone(values.phone), recordVersion: 0,
+      _id, ...values, patientNumber: String(sequence.next), phone: normalizePhone(values.phone), recordVersion: 0,
       createdAt: new Date(), registeredBy: req.context.user._id,
     });
     await req.audit('patient.registered', _id);
@@ -86,7 +94,7 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
     const projection = { date: 1, time: 1, doctorName: 1, doctorId: 1, status: 1, kind: 1,
       'visit.status': 1, ...(authorized ? { reason: 1 } : {}) };
     const [patient, history] = await Promise.all([
-      patients.findOne({ _id }, { projection: { name: 1, dateOfBirth: 1, sex: 1, phone: 1, address: 1 } }),
+      patients.findOne({ _id }, { projection: { name: 1, dateOfBirth: 1, sex: 1, phone: 1, address: 1, patientNumber: 1, registeredBy: 1 } }),
       appointments.find(criteria, { projection }).sort({ date: -1, time: -1, _id: -1 })
         .skip((page - 1) * pageSize).limit(pageSize + 1).toArray(),
     ]);
@@ -94,10 +102,11 @@ export function registerPatientRoutes(app, { getDatabase, signedIn, requirePermi
     for (const item of history) {
       if (!item.doctorId?.equals(user._id)) delete item.reason;
     }
-    const notice = req.query.notice === 'created' ? 'Patient registered.' :
+    const registered = req.query.notice === 'created' && patient.registeredBy?.equals(user._id);
+    const notice = registered ? 'Patient registered.' :
       req.query.notice === 'saved' ? 'Patient details saved.' : '';
     res.send(patientProfile(req.context, {
-      patient, page, notice, history: history.slice(0, pageSize), hasNext: history.length > pageSize && page < 100000,
+      patient, page, notice, registered, history: history.slice(0, pageSize), hasNext: history.length > pageSize && page < 100000,
     }));
   });
 

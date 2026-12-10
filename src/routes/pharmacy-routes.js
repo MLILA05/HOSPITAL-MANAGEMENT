@@ -4,7 +4,7 @@ import { can } from '../lib/roles.js';
 import { pharmacyPaymentBlock } from './billing-rules.js';
 import { effectiveLabPrice as effectiveMedicinePrice, parsePrice } from '../lib/laboratory.js';
 import { handOverReservation, releaseExpiredReservations, releaseReservation, reserveMedicine, ReservationConflict, reservationType } from '../lib/medicine-reservations.js';
-import { patientId } from '../lib/patients.js';
+import { patientRecordSearch } from '../lib/patients.js';
 import { errorPage, medicinePage, pharmacyQueuePage, prescriptionPage, stockPage } from '../views/index.js';
 
 const oid = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
@@ -268,13 +268,11 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     const q = field(req.query.q).slice(0, 120);
     const page = pageNumber(req.query.page);
     const status = ['issued','dispensed'].includes(req.query.status) ? req.query.status : 'issued';
-    const patient = patientId(q);
     const criteria = { 'visit.prescriptions.status': status };
-    if (patient) criteria.patientId = patient;
-    else if (q) criteria.patientName = new RegExp(RegExp.escape(q), 'i');
+    Object.assign(criteria, patientRecordSearch(q));
     const rows = await appointments.aggregate([
       { $match: criteria },
-      { $project: { patientId: 1, patientName: 1, doctorName: 1, prescriptions: { $map: {
+      { $project: { patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, prescriptions: { $map: {
         input: '$visit.prescriptions', as: 'item', in: {
           _id: '$$item._id', medicineName: '$$item.medicineName', strength: '$$item.strength',
           stockUnit: '$$item.stockUnit', quantity: '$$item.quantity', dispensedQuantity: '$$item.dispensedQuantity',
@@ -297,7 +295,7 @@ export function registerPharmacyRoutes(app, { getDatabase, signedIn, requirePerm
     if (!_id || !prescriptionId) return null;
     const { appointments } = await getDatabase();
     const visit = await appointments.findOne({ _id, 'visit.prescriptions._id': prescriptionId },
-      { session, projection: { patientId: 1, patientName: 1, doctorName: 1, 'visit.prescriptions': 1 } });
+      { session, projection: { patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, 'visit.prescriptions': 1 } });
     const prescription = visit?.visit.prescriptions.find(item => item._id.equals(prescriptionId));
     return prescription && { visit, prescription };
   }

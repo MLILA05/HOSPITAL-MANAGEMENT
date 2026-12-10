@@ -2,7 +2,7 @@ import { ObjectId } from 'mongodb';
 import { can } from '../lib/roles.js';
 import { laboratoryPaymentBlock } from './billing-rules.js';
 import { effectiveLabPrice, labLabels, parsePrice } from '../lib/laboratory.js';
-import { patientId } from '../lib/patients.js';
+import { patientRecordSearch } from '../lib/patients.js';
 import { errorPage, labCataloguePage, labDetailPage, labQueuePage } from '../views/index.js';
 
 const statuses = Object.keys(labLabels);
@@ -155,12 +155,10 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     const status = statuses.includes(req.query.status) ? req.query.status : '';
     const marker = status || { $in: statuses };
     const match = { 'visit.labOrders.status': marker };
-    const patient = patientId(q);
-    if (patient) match.patientId = patient;
-    else if (q) match.patientName = new RegExp(RegExp.escape(q), 'i');
+    Object.assign(match, patientRecordSearch(q));
     const entries = await appointments.aggregate([
       { $match: match },
-      { $project: { patientId: 1, patientName: 1, orders: { $map: {
+      { $project: { patientId: 1, patientNumber: 1, patientName: 1, orders: { $map: {
         input: '$visit.labOrders', as: 'order', in: {
           _id: '$$order._id', status: '$$order.status', testName: '$$order.testName', orderedAt: '$$order.orderedAt',
         },
@@ -182,7 +180,7 @@ export function registerLaboratoryRoutes(app, { getDatabase, signedIn, requirePe
     if (!_id || !orderId) return null;
     const { appointments } = await getDatabase();
     const visit = await appointments.findOne({ _id, 'visit.labOrders._id': orderId },
-      { projection: { patientId: 1, patientName: 1, doctorName: 1, 'visit.labOrders': 1 } });
+      { projection: { patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, 'visit.labOrders': 1 } });
     const order = visit?.visit.labOrders.find(item => item._id.equals(orderId));
     return order && { visit, order, appointments };
   }

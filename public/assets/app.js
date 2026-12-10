@@ -7,6 +7,31 @@ document.addEventListener('click', event => {
   if (event.target.closest('[data-print]')) window.print();
 });
 
+const registration = document.querySelector('[data-patient-registered]');
+if (registration && typeof registration.showModal === 'function') {
+  const field = registration.querySelector('[data-registered-number]');
+  const copy = registration.querySelector('[data-copy-patient-number]');
+  const status = registration.querySelector('[role="status"]');
+  registration.showModal();
+  document.querySelector('[data-registration-fallback]').hidden = true;
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = 'Patient number copied.';
+      copy.textContent = 'Copied';
+    } catch {
+      field.focus();
+      field.select();
+      status.textContent = 'The number is selected. Copy it using your device.';
+    }
+  });
+  registration.addEventListener('close', () => {
+    const url = new URL(location.href);
+    url.searchParams.delete('notice');
+    history.replaceState(null, '', url);
+  });
+}
+
 const invoiceBuilder = document.querySelector('[data-invoice-builder]');
 if (invoiceBuilder) {
   const money = amount => 'TZS ' + (amount / 100n).toLocaleString('en-TZ') + '.' + String(amount % 100n).padStart(2, '0');

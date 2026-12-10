@@ -167,7 +167,7 @@ const sexes = { female: 'Female', male: 'Male', intersex: 'Intersex', unknown: '
 export function patientPage(context, { values = {}, error, today, editing } = {}) {
   const title = editing ? 'Edit patient details' : 'Register patient';
   return layout({ ...context, title, active: '/patients', content: `
-    ${titleBlock(title, editing ? escape(patientNumber(editing)) : 'Create a record for a new patient.')}
+    ${titleBlock(title, editing ? escape(patientNumber(editing, values.patientNumber)) : 'Create a record for a new patient.')}
     <section class="panel form-panel">
       ${flash(null, error)}
       <form method="post" action="/patients${editing ? '/' + editing + '/edit' : ''}" class="form-grid">
@@ -203,7 +203,7 @@ export function newAppointmentPage(context, { patients, doctors, values = {}, qu
       </form>
       <form method="post" action="/appointments" class="form-grid">
         ${csrfField(context.csrf)}
-        <label class="wide">Patient<select name="patientId" required><option value="">${patients.length ? 'Select a patient' : 'No patients found'}</option>${options(patients, values.patientId, item => item.name + ' · ' + item.phone)}</select></label>
+        <label class="wide">Patient<select name="patientId" required><option value="">${patients.length ? 'Select a patient' : 'No patients found'}</option>${options(patients, values.patientId, item => item.name + ' · ' + patientNumber(item._id, item.patientNumber) + ' · ' + item.phone)}</select></label>
         <label class="wide">Doctor<select name="doctorId" required><option value="">${doctors.length ? 'Select a doctor' : 'No doctor accounts available'}</option>${options(doctors, values.doctorId, item => item.name)}</select></label>
         <label>Appointment date<input type="date" name="date" min="${today}" value="${escape(values.date)}" required></label>
         <label>Time (EAT)<select name="time" required><option value="">Select a time</option>${slots.map(time => '<option' + (time === values.time ? ' selected' : '') + '>' + time + '</option>').join('')}</select></label>
@@ -219,7 +219,7 @@ const dateFormat = new Intl.DateTimeFormat('en-GB', {
 
 function appointmentActions(item, context, today) {
   if (!can(context.user, 'appointments.manage') || item.status === 'cancelled') return '';
-  if (item.visit) return `<a class="button compact secondary" href="/visits?q=${patientNumber(item.patientId)}">View visits</a>`;
+  if (item.visit) return `<a class="button compact secondary" href="/visits?q=${patientNumber(item.patientId, item.patientNumber)}">View visits</a>`;
   return `<div class="row-actions">
     ${item.status === 'approved' && item.date === today ? `
       <form action="/visits/check-in/${item._id}" method="post">
@@ -532,7 +532,7 @@ function formatDate(date) {
 export function patientDirectory(context, { rows, q, page, hasNext }) {
   const results = rows.map(patient => `<tr>
     <td><strong><a href="/patients/${patient._id}">${escape(patient.name)}</a></strong></td>
-    <td><span class="patient-number">${patientNumber(patient._id)}</span></td>
+    <td><span class="patient-number">${patientNumber(patient._id, patient.patientNumber)}</span></td>
     <td>${formatDate(patient.dateOfBirth)}</td>
     <td>${escape(patient.phone || 'Not recorded')}</td>
   </tr>`).join('');
@@ -553,7 +553,8 @@ export function patientDirectory(context, { rows, q, page, hasNext }) {
     </section>` });
 }
 
-export function patientProfile(context, { patient, history, page, hasNext, notice }) {
+export function patientProfile(context, { patient, history, page, hasNext, notice, registered }) {
+  const number = escape(patientNumber(patient._id, patient.patientNumber));
   const profilePath = '/patients/' + patient._id;
   const canEdit = can(context.user, 'patients.update');
   const canBook = can(context.user, 'appointments.manage');
@@ -576,8 +577,18 @@ export function patientProfile(context, { patient, history, page, hasNext, notic
       ? `<a href="/visits/${item._id}/consultation">Consultation</a>` : ''}</td>` : ''}
   </tr>`).join('');
   return layout({ ...context, title: patient.name, active: canEdit ? '/patients' : '/appointments', content: `
-    ${titleBlock(escape(patient.name), '<span class="patient-number">' + patientNumber(patient._id) + '</span>', actions)}
-    ${flash(notice)}
+    ${titleBlock(escape(patient.name), '<span class="patient-number">' + number + '</span>', actions)}
+    ${registered ? `<div data-registration-fallback>${flash(notice)}</div>
+      <dialog class="patient-registered-dialog" aria-labelledby="registered-title" data-patient-registered>
+        <span class="badge approved" aria-hidden="true">✓</span>
+        <h2 id="registered-title">Patient registered</h2>
+        <label>Patient number<input class="patient-number" value="${number}" readonly data-registered-number></label>
+        <div class="registration-actions">
+          <button type="button" class="button primary" data-copy-patient-number>Copy number</button>
+          <form method="dialog"><button class="button secondary">Done</button></form>
+        </div>
+        <p class="copy-status" role="status"></p>
+      </dialog>` : flash(notice)}
     <section class="panel patient-details">
       <h2>Patient details</h2>
       <dl class="demographics">
@@ -606,7 +617,7 @@ const visitDateTime = new Intl.DateTimeFormat('en-GB', {
 export function visitListPage(context, { rows, clinical, reception, status, query, page, hasNext, notice, error }) {
   const items = rows.map(record => `<tr role="row">
     <td role="cell" data-label="Patient"><strong><a href="/patients/${record.patientId}">${escape(record.patientName)}</a></strong>
-      <span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+      <span class="cell-meta patient-number">${patientNumber(record.patientId, record.patientNumber)}</span></td>
     <td role="cell" data-label="Doctor">${escape(record.doctorName)}</td>
     ${reception ? `<td role="cell" data-label="Nurse">${escape(record.visit.nurse?.name || 'Unassigned')}
       ${record.visit.status !== 'closed' ? `<a class="cell-meta" href="/visits/${record._id}/nurse">${record.visit.nurse ? 'Change nurse' : 'Assign nurse'}</a>` : ''}</td>` : ''}
@@ -655,7 +666,7 @@ export function walkInPage(context, { values, query, error, patients, doctors, i
         <input type="hidden" name="intake" value="${escape(intake)}">
         <label class="wide">Patient<select name="patientId" required>
           <option value="">${patients.length ? 'Select a patient' : 'No patients found'}</option>
-          ${options(patients, values.patientId, item => item.name + ' · ' + patientNumber(item._id))}
+          ${options(patients, values.patientId, item => item.name + ' · ' + patientNumber(item._id, item.patientNumber))}
         </select></label>
         <label class="wide">Doctor<select name="doctorId" required>
           <option value="">${doctors.length ? 'Select a doctor' : 'No active doctors found'}</option>
@@ -680,7 +691,7 @@ export function consultationPage(context, record, {
 } = {}) {
   const closed = record.visit.status === 'closed';
   return layout({ ...context, title: 'Consultation', active: '/visits', content: `
-    ${titleBlock('Consultation', escape(record.patientName) + ' · ' + patientNumber(record.patientId),
+    ${titleBlock('Consultation', escape(record.patientName) + ' · ' + patientNumber(record.patientId, record.patientNumber),
       '<a class="button secondary" href="/visits">Back to visits</a>')}
     <section class="panel form-panel">
       ${flash(notice, error)}
@@ -732,7 +743,7 @@ function assessmentHistory(assessments = []) {
 export function nursingAssignmentPage(context, record, { nurses, error, selected }) {
   const title = record.visit.nurse ? 'Change nurse' : 'Assign nurse';
   return layout({ ...context, title, active: '/visits', content: `
-    ${titleBlock(title, escape(record.patientName) + ' · ' + patientNumber(record.patientId))}
+    ${titleBlock(title, escape(record.patientName) + ' · ' + patientNumber(record.patientId, record.patientNumber))}
     <section class="panel form-panel">
       ${flash(null, error)}
       ${record.visit.nurse ? `<p>Currently assigned to <strong>${escape(record.visit.nurse.name)}</strong>.</p>` : ''}
@@ -767,7 +778,7 @@ export function nursingQueuePage(context, { rows, query, status, page, hasNext }
         <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Checked in</th><th scope="col">Status</th>
           <th scope="col">Assessment</th></tr></thead>
         <tbody role="rowgroup">${rows.map(record => `<tr role="row">
-          <td role="cell" data-label="Patient"><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+          <td role="cell" data-label="Patient"><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId, record.patientNumber)}</span></td>
           <td role="cell" data-label="Doctor">${escape(record.doctorName)}</td><td role="cell" data-label="Checked in">${visitDateTime.format(new Date(record.visit.openedAt))} EAT</td>
           <td role="cell" data-label="Status">${visitBadge(record.visit.status)}</td>
           <td role="cell" data-label="Assessment"><a class="button compact secondary" href="/nursing/${record._id}">${record.visit.status === 'closed' ? 'View record' : 'Open assessment'}</a></td>
@@ -783,7 +794,7 @@ export function nursingQueuePage(context, { rows, query, status, page, hasNext }
 export function nursingAssessmentPage(context, record, { entryKey, notice, error, values = {} }) {
   const closed = record.visit.status === 'closed';
   return layout({ ...context, title: 'Nursing assessment', active: '/nursing', content: `
-    ${titleBlock('Nursing assessment', escape(record.patientName) + ' · ' + patientNumber(record.patientId),
+    ${titleBlock('Nursing assessment', escape(record.patientName) + ' · ' + patientNumber(record.patientId, record.patientNumber),
       '<a class="button secondary" href="/nursing">Back to nursing</a>')}
     <section class="panel form-panel">
       ${flash(notice, error)}
@@ -897,7 +908,7 @@ export function labCataloguePage(context, { rows, q, active, today, page, hasNex
 export function labQueuePage(context, { rows, status, q, page, hasNext }) {
   const queueUrl = number => escape('/laboratory?' + new URLSearchParams({ q, status, page: number }));
   const items = rows.map(record => `<tr role="row">
-    <td role="cell" data-label="Patient"><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId)}</span></td>
+    <td role="cell" data-label="Patient"><strong>${escape(record.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(record.patientId, record.patientNumber)}</span></td>
     <td role="cell" data-label="Test">${escape(record.orders.testName)}</td>
     <td role="cell" data-label="Ordered">${visitDateTime.format(new Date(record.orders.orderedAt))} EAT</td>
     <td role="cell" data-label="Status">${labBadge(record.orders.status)}</td>
@@ -936,7 +947,7 @@ export function labDetailPage(context, { visit, order }, { notice, error, paymen
   const publish = order.status === 'verified' && can(context.user, 'laboratory.publish');
   const amend = order.results.length > 0;
   return layout({ ...context, title: 'Laboratory order', active: '/laboratory', content: `
-    ${titleBlock(escape(order.testName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
+    ${titleBlock(escape(order.testName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId, visit.patientNumber),
       '<a class="button secondary" href="/laboratory">Back to laboratory</a>')}
     ${flash(notice, error || paymentBlock)}
     <section class="panel form-panel">
@@ -1176,7 +1187,7 @@ export function pharmacyQueuePage(context, { rows, q, page, status, hasNext }) {
         <thead role="rowgroup"><tr role="row"><th scope="col">Patient</th><th scope="col">Medicine</th><th scope="col">Doctor</th><th scope="col">Status</th>
           <th scope="col">Action</th></tr></thead>
         <tbody role="rowgroup">${rows.map(row => `<tr role="row">
-          <td role="cell" data-label="Patient"><strong>${escape(row.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(row.patientId)}</span></td>
+          <td role="cell" data-label="Patient"><strong>${escape(row.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(row.patientId, row.patientNumber)}</span></td>
           <td role="cell" data-label="Medicine">${escape(row.prescriptions.medicineName)} · ${escape(row.prescriptions.strength)}</td><td role="cell" data-label="Doctor">${escape(row.doctorName)}</td>
           <td role="cell" data-label="Status">${prescriptionBadge(row.prescriptions)}</td>
           <td role="cell" data-label="Action"><a class="button compact secondary" href="/pharmacy/${row._id}/${row.prescriptions._id}">Open prescription</a></td>
@@ -1222,7 +1233,7 @@ function prescriptionReservation(context, visit, prescription, { batches, reserv
 export function prescriptionPage(context, { visit, prescription }, { batches, movements, values, error, notice, dispenseId, paymentBlock, reservation, invoice, batchDate }) {
   const remaining = prescription.quantity - prescription.dispensedQuantity;
   return layout({ ...context, title: 'Dispense prescription', active: '/pharmacy', content: `
-    ${titleBlock(escape(prescription.medicineName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
+    ${titleBlock(escape(prescription.medicineName), escape(visit.patientName) + ' · ' + patientNumber(visit.patientId, visit.patientNumber),
       '<a class="button secondary" href="/pharmacy">Back to pharmacy</a>')}
     ${flash(notice, error || ((!prescription.stockConfirmation || invoice?.status === 'paid') ? paymentBlock : ''))}
     <section class="panel form-panel">
@@ -1331,7 +1342,7 @@ export function billingListPage(context, { rows, q, page, status, mode, hasNext 
         <thead><tr><th scope="col">Patient</th><th scope="col">Doctor</th><th scope="col">Checked in</th>
           <th scope="col">Status</th><th scope="col">Action</th></tr></thead>
         <tbody>${rows.map(visit => `<tr>
-          <td><strong>${escape(visit.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(visit.patientId)}</span></td>
+          <td><strong>${escape(visit.patientName)}</strong><span class="cell-meta patient-number">${patientNumber(visit.patientId, visit.patientNumber)}</span></td>
           <td>${escape(visit.doctorName)}</td><td>${visitDateTime.format(new Date(visit.visit.openedAt))} EAT</td>
           <td>${visitBadge(visit.visit.status)}</td>
           <td><a class="button compact secondary" href="/billing/visits/${visit._id}">View charges</a></td>
@@ -1352,7 +1363,7 @@ export function billingVisitPage(context, { visit, charges, issued, reservations
   const baseTotal = totalFor(consultation);
   const clinicalTotal = totalFor(charges.filter(item => /^(consultation|lab|dispense):/.test(item.key)));
   return layout({ ...context, title: 'Visit charges', active: '/billing', content: `
-    ${titleBlock('Visit charges', escape(visit.patientName) + ' · ' + patientNumber(visit.patientId),
+    ${titleBlock('Visit charges', escape(visit.patientName) + ' · ' + patientNumber(visit.patientId, visit.patientNumber),
       '<a class="button secondary" href="/billing?mode=visits">Back to visits</a>')}
     ${flash(null, error)}
     ${reservations.length ? `<section class="panel form-panel">
@@ -1409,7 +1420,7 @@ export function billingInvoicePage(context, { invoice, recorded, error, values, 
         <div><h1>Invoice</h1><span class="patient-number">${invoiceNumber(invoice._id)}</span></div>
       </header>
       <dl class="invoice-document-details">
-        <div><dt>Patient</dt><dd>${escape(invoice.patientName)}${invoice.patientId ? `<span class="cell-meta patient-number">${patientNumber(invoice.patientId)}</span>` : ''}</dd></div>
+        <div><dt>Patient</dt><dd>${escape(invoice.patientName)}${invoice.patientId ? `<span class="cell-meta patient-number">${patientNumber(invoice.patientId, invoice.patientNumber)}</span>` : ''}</dd></div>
         ${invoice.createdAt ? `<div><dt>Issued</dt><dd>${visitDateTime.format(new Date(invoice.createdAt))} EAT</dd></div>` : ''}
         <div><dt>Status</dt><dd>${invoiceBadge(invoice.status)}</dd></div>
       </dl>
@@ -1461,7 +1472,7 @@ export function receiptPage(context, invoice, payment) {
       <h1>Payment receipt</h1><p>${receiptNumber(payment._id)}</p>
       <dl class="demographics">
         <div><dt>Patient</dt><dd>${escape(invoice.patientName)}</dd></div>
-        <div><dt>Patient number</dt><dd>${patientNumber(invoice.patientId)}</dd></div>
+        <div><dt>Patient number</dt><dd>${patientNumber(invoice.patientId, invoice.patientNumber)}</dd></div>
         <div><dt>Invoice</dt><dd>${invoiceNumber(invoice._id)}</dd></div>
         <div><dt>Received</dt><dd>${visitDateTime.format(new Date(payment.createdAt))} EAT</dd></div>
         <div><dt>Payment method</dt><dd>${escape(paymentMethods[payment.method])}</dd></div>

@@ -50,6 +50,7 @@ export async function connectDatabase() {
       auditLogs.createIndex({ createdAt: -1, _id: -1 }),
       auditLogs.createIndex({ action: 1, createdAt: -1, _id: -1 }),
       staff.createIndex({ username: 1 }, { unique: true }),
+      patients.createIndex({ patientNumber: 1 }, { unique: true, partialFilterExpression: { patientNumber: { $type: 'string' } } }),
       departments.createIndex({ code: 1 }, { unique: true }),
       departments.createIndex({ nameKey: 1 }, { unique: true }),
       sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),

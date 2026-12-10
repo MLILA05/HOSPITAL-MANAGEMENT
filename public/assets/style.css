@@ -123,6 +123,21 @@ legend { font-size: .92rem; font-weight: 650; }
 @media (max-width: 800px) { .management-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .patient-number { font-family: ui-monospace, Consolas, monospace; font-size: .9rem; overflow-wrap: anywhere; }
+.patient-registered-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 16px 48px #172d3a35;
+  text-align: center;
+}
+.patient-registered-dialog::backdrop { background: #172d3a80; }
+.patient-registered-dialog h2 { margin: 8px 0 14px; }
+.patient-registered-dialog input { text-align: center; font-size: 1.4rem; font-weight: 700; letter-spacing: .14em; }
+.registration-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.copy-status { color: var(--brand); font-size: .85rem; margin-top: 6px; min-height: 1.5em; }
 .patient-details { padding: 20px; margin-bottom: 20px; }
 .demographics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin: 12px 0 0; }
 .demographics dt { font-size: .9rem; color: var(--muted); }

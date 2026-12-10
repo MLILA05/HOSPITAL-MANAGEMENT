@@ -3,14 +3,14 @@ import { availableDoctors, can } from '../lib/roles.js';
 import { effectiveLabPrice } from '../lib/laboratory.js';
 import { availableConsultationFees } from './consultation-fees.js';
 import { releaseExpiredReservations } from '../lib/medicine-reservations.js';
-import { patientId, patientSearch } from '../lib/patients.js';
+import { patientRecordSearch, patientSearch } from '../lib/patients.js';
 import { consultationPage, errorPage, visitListPage, walkInPage } from '../views/index.js';
 
 const visitStates = ['waiting', 'in_consultation', 'closed'];
 const pageSize = 20;
 const id = value => /^[a-f\d]{24}$/i.test(value) ? ObjectId.createFromHexString(value) : null;
 const queueProjection = {
-  patientId: 1, patientName: 1, doctorName: 1, date: 1, time: 1, kind: 1,
+  patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, date: 1, time: 1, kind: 1,
   'visit.status': 1, 'visit.openedAt': 1, 'visit.closedAt': 1, 'visit.nurse.name': 1,
 };
 
@@ -36,9 +36,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     const reception = can(req.context.user, 'visits.register');
     const criteria = { 'visit.status': status || { $in: visitStates }, 'visit.openedAt': { $exists: true } };
     if (!reception) criteria.doctorId = req.context.user._id;
-    const exactPatient = patientId(query);
-    if (exactPatient) criteria.patientId = exactPatient;
-    else if (query) criteria.patientName = new RegExp(RegExp.escape(query), 'i');
+    Object.assign(criteria, patientRecordSearch(query));
     const rows = await appointments.find(criteria, { projection: { ...queueProjection, doctorId: 1 } })
       .sort({ 'visit.openedAt': -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     const notices = new Map([
@@ -82,7 +80,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     const { patients, staff } = await getDatabase();
     const query = field(req.query.q).slice(0, 120);
     const selected = id(values.patientId || '');
-    const projection = { name: 1, phone: 1 };
+    const projection = { name: 1, phone: 1, patientNumber: 1 };
     const [matches, pinned, doctors] = await Promise.all([
       patients.find(patientSearch(query), { projection }).sort({ _id: -1 }).limit(30).toArray(),
       selected ? patients.findOne({ _id: selected }, { projection }) : null,
@@ -115,7 +113,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     }
     const { patients, staff, appointments } = await getDatabase();
     const [patient, doctor] = await Promise.all([
-      patients.findOne({ _id: patientKey }, { projection: { name: 1 } }),
+      patients.findOne({ _id: patientKey }, { projection: { name: 1, patientNumber: 1 } }),
       staff.findOne({ _id: doctorKey, ...availableDoctors() }, { projection: { name: 1 } }),
     ]);
     if (!patient || !doctor) return fail('Select a registered patient and an active doctor.');
@@ -124,7 +122,7 @@ export function registerVisitRoutes(app, { getDatabase, signedIn, requirePermiss
     try {
       await appointments.insertOne({
         _id: intake, kind: 'walk_in', status: 'walk_in', patientId: patientKey, doctorId: doctorKey,
-        patientName: patient.name, doctorName: doctor.name, date: localTime.slice(0, 10), time: localTime.slice(11, 16),
+        patientName: patient.name, patientNumber: patient.patientNumber, doctorName: doctor.name, date: localTime.slice(0, 10), time: localTime.slice(11, 16),
         reason: values.reason, createdAt: openedAt, createdBy: req.context.user._id,
         visit: { status: 'waiting', openedAt, openedBy: req.context.user._id, revision: 0 },
       });

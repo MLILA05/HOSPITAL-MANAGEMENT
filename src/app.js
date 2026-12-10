@@ -20,7 +20,7 @@ import { registerBillingRules } from './routes/billing-rules.js';
 import { registerPriceManagement } from './routes/price-management.js';
 import { registerConsultationFees } from './routes/consultation-fees.js';
 import { registerReportRoutes } from './routes/report-routes.js';
-import { patientSearch } from './lib/patients.js';
+import { isShortPatientNumber, patientSearch } from './lib/patients.js';
 import { appointmentList, errorPage, loginPage, newAppointmentPage, passwordPage } from './views/index.js';
 
 
@@ -259,7 +259,7 @@ app.post('/appointments', signedIn, canManage, checkCsrf, async (req, res) => {
   ]);
   if (!patient || !doctor) return fail('Select a registered patient and an available doctor account.');
   const created = await appointments.insertOne({
-    ...values, patientId, doctorId, patientName: patient.name, doctorName: doctor.name,
+    ...values, patientId, doctorId, patientName: patient.name, patientNumber: patient.patientNumber, doctorName: doctor.name,
     status: 'pending', createdAt: new Date(), createdBy: req.context.user._id,
   });
   await req.audit('appointment.requested', created.insertedId);
@@ -274,8 +274,9 @@ app.get('/appointments', signedIn, requirePermission('appointments.manage', 'app
   const criteria = { kind: { $ne: 'walk_in' } };
   if (!can(req.context.user, 'appointments.manage')) criteria.doctorId = req.context.user._id;
   if (status) criteria.status = status;
-  if (query) criteria.$or = [{ patientName: search(query) }, { doctorName: search(query) }, { date: search(query) }];
-  const items = await appointments.find(criteria, { projection: { patientId: 1, patientName: 1, doctorName: 1, date: 1, time: 1, reason: 1, status: 1, 'visit.status': 1 } }).sort({ date: -1, time: -1, _id: -1 })
+  if (isShortPatientNumber(query)) criteria.patientNumber = query;
+  else if (query) criteria.$or = [{ patientName: search(query) }, { doctorName: search(query) }, { date: search(query) }];
+  const items = await appointments.find(criteria, { projection: { patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1, date: 1, time: 1, reason: 1, status: 1, 'visit.status': 1 } }).sort({ date: -1, time: -1, _id: -1 })
     .skip((page - 1) * 20).limit(21).toArray();
   const notices = new Map([
     ['submitted', 'Appointment request submitted.'], ['approved', 'Appointment approved.'],

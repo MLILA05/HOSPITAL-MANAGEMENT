@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import { patientId } from '../lib/patients.js';
+import { patientRecordSearch } from '../lib/patients.js';
 import { parseVitals, vitalFields } from '../lib/nursing.js';
 import { errorPage, nursingAssessmentPage, nursingAssignmentPage, nursingQueuePage } from '../views/index.js';
 
@@ -12,7 +12,7 @@ const nurseFilter = {
 };
 const pageSize = 20;
 const baseProjection = {
-  patientId: 1, patientName: 1, doctorName: 1,
+  patientId: 1, patientNumber: 1, patientName: 1, doctorName: 1,
   'visit.nurse': 1, 'visit.status': 1, 'visit.openedAt': 1,
 };
 
@@ -35,9 +35,7 @@ export function registerNursingRoutes(app, { getDatabase, signedIn, requirePermi
       'visit.nurse.staffId': req.context.user._id,
       'visit.status': status || { $in: visitStatuses },
     };
-    const patient = patientId(query);
-    if (patient) criteria.patientId = patient;
-    else if (query) criteria.patientName = new RegExp(RegExp.escape(query), 'i');
+    Object.assign(criteria, patientRecordSearch(query));
     const rows = await appointments.find(criteria, { projection: baseProjection })
       .sort({ 'visit.openedAt': -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
     res.send(nursingQueuePage(req.context, {

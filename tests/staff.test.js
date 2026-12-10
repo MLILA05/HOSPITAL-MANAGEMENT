@@ -133,12 +133,15 @@ test('hospital workflows enforce role-based access through reporting and exports
     assert.equal(registration.status, 303);
     const profilePath = registration.location.split('?')[0];
     const patientId = profilePath.split('/').at(-1);
-    const patientNumber = 'HMS-' + patientId.toUpperCase();
     const profile = await employeeBrowser.request(registration.location);
+    const patientNumber = profile.body.match(/value="(\d{6})" readonly data-registered-number/)?.[1];
+    assert.ok(patientNumber, 'Registration should show the six-digit patient number.');
+    assert.match(profile.body, /data-copy-patient-number/);
+    assert.doesNotMatch((await employeeBrowser.request(profilePath)).body, /data-patient-registered/);
     assert.match(profile.body, new RegExp(patientNumber));
     assert.match(profile.body, /Dar es Salaam/);
     assert.match(profile.body, /No appointments or visits to display/);
-    for (const q of [patientNumber, 'Sample', '0712 345']) {
+    for (const q of [patientNumber, 'HMS-' + patientId.toUpperCase(), 'Sample', '0712 345']) {
       assert.match((await employeeBrowser.request('/patients?' + new URLSearchParams({ q }))).body, /Sample Patient/);
     }
     assert.equal((await admin.request(profilePath)).status, 403);
